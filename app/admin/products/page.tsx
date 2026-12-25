@@ -5,6 +5,9 @@ import { Plus } from "lucide-react";
 import Image from "next/image";
 import { ProductActions } from "@/components/ProductActions";
 import { Types } from "mongoose";
+import { requireAdmin } from "@/lib/admin-auth";
+import { AdminDbErrorBanner } from "@/components/AdminDbErrorBanner";
+import { getSafeImageSrc } from "@/lib/image-url";
 
 export const dynamic = "force-dynamic";
 
@@ -18,20 +21,32 @@ interface AdminProductItem {
 }
 
 export default async function AdminProducts() {
-  await connectToDatabase();
-  const products = (await Product.find({}).lean()) as AdminProductItem[];
+  await requireAdmin();
+
+  let products: AdminProductItem[] = [];
+  let dbUnavailable = false;
+
+  try {
+    await connectToDatabase();
+    products = (await Product.find({}).sort({ createdAt: -1 }).lean()) as AdminProductItem[];
+  } catch (error) {
+    console.error("Failed to fetch admin products:", error);
+    dbUnavailable = true;
+  }
 
   return (
     <div>
       <div className="flex justify-between items-center mb-8">
         <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Products</h1>
-        <Link 
+        <Link
           href="/admin/products/new"
           className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-medium transition-colors flex items-center gap-2"
         >
           <Plus className="h-5 w-5" /> Add Product
         </Link>
       </div>
+
+      {dbUnavailable && <AdminDbErrorBanner />}
 
       <div className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
         <div className="overflow-x-auto">
@@ -49,32 +64,49 @@ export default async function AdminProducts() {
               {products.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-6 py-8 text-center text-gray-500">
-                    No products found. Add one to get started.
+                    {dbUnavailable
+                      ? "Unable to load products."
+                      : "No products found. Add one to get started."}
                   </td>
                 </tr>
               ) : (
-                products.map((product: AdminProductItem) => (
-                  <tr key={product._id.toString()} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-4">
-                        <div className="h-12 w-12 relative rounded bg-gray-100 dark:bg-gray-800 overflow-hidden">
-                          {product.images?.[0] ? (
-                            <Image src={product.images[0]} alt={product.title} fill className="object-cover" />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-gray-400">No Img</div>
-                          )}
+                products.map((product: AdminProductItem) => {
+                  const id = product._id.toString();
+                  return (
+                    <tr key={id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-4">
+                          <div className="h-12 w-12 relative rounded bg-gray-100 dark:bg-gray-800 overflow-hidden flex-shrink-0">
+                            {product.images?.[0] ? (
+                              <Image
+                                src={getSafeImageSrc(product.images[0], id)}
+                                alt={product.title}
+                                fill
+                                sizes="48px"
+                                className="object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-gray-400 text-xs">
+                                No Img
+                              </div>
+                            )}
+                          </div>
+                          <span className="font-medium text-gray-900 dark:text-white line-clamp-1">
+                            {product.title}
+                          </span>
                         </div>
-                        <span className="font-medium text-gray-900 dark:text-white line-clamp-1">{product.title}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-gray-500 dark:text-gray-400">{product.type}</td>
-                    <td className="px-6 py-4 text-gray-500 dark:text-gray-400">₹{product.price.toLocaleString()}</td>
-                    <td className="px-6 py-4 text-gray-500 dark:text-gray-400">{product.stock}</td>
-                    <td className="px-6 py-4">
-                      <ProductActions id={product._id.toString()} />
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="px-6 py-4 text-gray-500 dark:text-gray-400">{product.type}</td>
+                      <td className="px-6 py-4 text-gray-500 dark:text-gray-400">
+                        ₹{product.price.toLocaleString()}
+                      </td>
+                      <td className="px-6 py-4 text-gray-500 dark:text-gray-400">{product.stock}</td>
+                      <td className="px-6 py-4">
+                        <ProductActions id={id} />
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

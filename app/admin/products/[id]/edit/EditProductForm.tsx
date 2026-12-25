@@ -7,8 +7,6 @@ import Link from "next/link";
 import { ArrowLeft, Link2, Upload, X, ImageIcon } from "lucide-react";
 import { compressImage } from "@/lib/image";
 
-export const dynamic = "force-dynamic";
-
 type ImageMode = "url" | "upload";
 
 interface InitialData {
@@ -158,7 +156,8 @@ export default function EditProductForm({
                   type="number"
                   name="price"
                   required
-                  min="0"
+                  min="0.01"
+                  step="0.01"
                   defaultValue={initialData.price}
                   className="w-full px-4 py-2 border rounded-lg bg-transparent dark:border-gray-700 focus:ring-2 focus:ring-amber-500"
                 />

@@ -10,7 +10,7 @@ import { useSession, signOut } from "next-auth/react";
 
 export function Navbar() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
   const { cart, setIsCartOpen } = useCart();
   const { data: session } = useSession();
 
@@ -22,6 +22,7 @@ export function Navbar() {
         <div className="flex items-center gap-4">
           <button
             type="button"
+            aria-label={isMobileMenuOpen ? "Close menu" : "Open menu"}
             className="md:hidden p-2"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
           >
@@ -29,8 +30,15 @@ export function Navbar() {
           </button>
           <Link href="/" className="text-2xl font-serif font-bold tracking-tight text-amber-700 dark:text-amber-500">
             <div className="flex gap-2 items-center justify-center">
-              <Image src="/logo.png" alt="SareeKraft Logo" width={64} height={64} className="h-16 w-auto" priority />
-            </div>      
+              <Image
+                src="/logo.png"
+                alt="SareeKraft Logo"
+                width={64}
+                height={64}
+                className="h-14 w-auto"
+                loading="eager"
+              />
+            </div>
           </Link>
         </div>
 
@@ -46,7 +54,9 @@ export function Navbar() {
 
         <div className="flex items-center gap-4">
           <button
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            type="button"
+            aria-label="Toggle color theme"
+            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
             className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors"
           >
             <Sun className="h-5 w-5 hidden dark:block text-yellow-500" />
@@ -58,7 +68,11 @@ export function Navbar() {
               <span className="hidden md:inline-block text-sm text-gray-600 dark:text-gray-300">
                 Hi, {session.user?.name}
               </span>
-              <button onClick={() => signOut()} className="text-sm font-medium hover:text-amber-600 transition-colors">
+              <button
+                type="button"
+                onClick={() => signOut()}
+                className="text-sm font-medium hover:text-amber-600 transition-colors"
+              >
                 Logout
               </button>
             </div>
@@ -74,6 +88,8 @@ export function Navbar() {
           )}
 
           <button
+            type="button"
+            aria-label="Open shopping cart"
             className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors relative"
             onClick={() => setIsCartOpen(true)}
           >
@@ -90,6 +106,7 @@ export function Navbar() {
       {isMobileMenuOpen && (
         <div className="md:hidden border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-black px-4 py-4 shadow-lg">
           <div className="flex flex-col gap-4 font-medium">
+            <Link href="/" onClick={() => setIsMobileMenuOpen(false)}>Home</Link>
             <Link href="/shop" onClick={() => setIsMobileMenuOpen(false)}>Shop</Link>
             <Link href="/about" onClick={() => setIsMobileMenuOpen(false)}>About Us</Link>
             <Link href="/contact" onClick={() => setIsMobileMenuOpen(false)}>Contact</Link>

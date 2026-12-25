@@ -1,10 +1,11 @@
-
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import Razorpay from "razorpay";
 import Order from "@/models/Order";
 import {
   reserveInventory,
   releaseInventory,
+  cleanupExpiredReservations,
 } from "@/lib/inventory";
 import type { IShippingDetails } from "@/models/Order";
 
@@ -12,6 +13,17 @@ type CartInput = {
   id: string;
   quantity: number;
 };
+
+function normalizeIndianPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith("0")) {
+    return digits.slice(1);
+  }
+  return digits;
+}
 
 function validateShippingDetails(
   value: unknown
@@ -43,7 +55,7 @@ function validateShippingDetails(
   }
 
   const email = (shipping.email as string).trim().toLowerCase();
-  const phone = (shipping.phone as string).replace(/\D/g, "");
+  const phone = normalizeIndianPhone(shipping.phone as string);
   const pincode = (shipping.pincode as string).trim();
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -67,6 +79,17 @@ function validateShippingDetails(
     state: (shipping.state as string).trim(),
     pincode,
   };
+}
+
+function createCancelToken(
+  razorpayOrderId: string,
+  dbOrderId: string,
+  secret: string
+): string {
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`cancel:${razorpayOrderId}:${dbOrderId}`)
+    .digest("hex");
 }
 
 export async function POST(req: Request) {
@@ -148,9 +171,16 @@ export async function POST(req: Request) {
 
     if (!shippingDetails) {
       return NextResponse.json(
-        { error: "Invalid shipping details" },
+        { error: "Please check your shipping details (valid email, 10-digit mobile number, and 6-digit PIN code)." },
         { status: 400 }
       );
+    }
+
+    // Reclaim a small batch of expired reservations before reserving stock.
+    try {
+      await cleanupExpiredReservations(5);
+    } catch (cleanupError) {
+      console.error("Opportunistic reservation cleanup failed:", cleanupError);
     }
 
     // Reserve stock and create the database order atomically.
@@ -187,7 +217,7 @@ export async function POST(req: Request) {
           razorpay_order_id: razorpayOrder.id,
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!linkedOrder) {
@@ -200,9 +230,16 @@ export async function POST(req: Request) {
       );
     }
 
+    const cancelToken = createCancelToken(
+      razorpayOrder.id,
+      reservation.orderId,
+      keySecret
+    );
+
     return NextResponse.json({
       orderId: razorpayOrder.id,
       dbOrderId: reservation.orderId,
+      cancelToken,
       amount: reservation.amountPaise,
       currency: "INR",
       expiresAt: reservation.expiresAt,
@@ -223,14 +260,45 @@ export async function POST(req: Request) {
     }
 
     const message = error instanceof Error ? error.message : "";
+    const errorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : "";
+    const errorName = error instanceof Error ? error.name : "";
+
+    if (
+      errorCode === "ENOTFOUND" ||
+      errorCode === "ECONNREFUSED" ||
+      errorName === "MongoServerSelectionError" ||
+      errorName === "MongoNetworkError" ||
+      message.includes("querySrv") ||
+      message.includes("MONGODB_URI")
+    ) {
+      return NextResponse.json(
+        { error: "Database connection unavailable. Please try again shortly." },
+        { status: 503 }
+      );
+    }
 
     if (
       message.startsWith("Insufficient stock") ||
       message.includes("no longer available")
     ) {
       return NextResponse.json(
-        { error: "One or more products are no longer available." },
+        { error: message },
         { status: 409 }
+      );
+    }
+
+    if (
+      message === "Invalid cart item." ||
+      message === "Your cart is empty." ||
+      message.startsWith("Maximum quantity") ||
+      message.startsWith("Too many different products")
+    ) {
+      return NextResponse.json(
+        { error: message },
+        { status: 400 }
       );
     }
 

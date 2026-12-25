@@ -21,8 +21,10 @@ export function MarkDeliveredButton({ orderId }: { orderId: string }) {
 
       if (res.ok) {
         router.push("/admin/orders");
+        router.refresh();
       } else {
-        alert("Failed to mark as delivered");
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        alert(data.error || "Failed to mark as delivered");
       }
     } catch {
       alert("Something went wrong");
@@ -33,6 +35,7 @@ export function MarkDeliveredButton({ orderId }: { orderId: string }) {
 
   return (
     <button
+      type="button"
       onClick={handleDeliver}
       disabled={loading}
       className="w-full mt-8 bg-green-600 hover:bg-green-700 text-white py-4 rounded-xl font-medium transition-colors shadow-md flex items-center justify-center gap-2 disabled:opacity-50"

@@ -16,8 +16,9 @@ export default function AboutPage() {
             src="https://picsum.photos/seed/saree-about-1/2000/1000"
             alt="Craftsmanship"
             fill
+            sizes="100vw"
             className="object-cover"
-            priority
+            preload
           />
         </div>
         <div className="relative z-10 text-center px-4">
@@ -45,6 +46,7 @@ export default function AboutPage() {
                   src="https://picsum.photos/seed/saree-about-2/800/800"
                   alt="Traditional Weaving"
                   fill
+                  sizes="(max-width: 768px) 100vw, 50vw"
                   className="object-cover"
                 />
               </div>
@@ -53,6 +55,7 @@ export default function AboutPage() {
                   src="https://picsum.photos/seed/saree-about-3/800/800"
                   alt="Modern Draping"
                   fill
+                  sizes="(max-width: 768px) 100vw, 50vw"
                   className="object-cover"
                 />
               </div>

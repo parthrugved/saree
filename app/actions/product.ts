@@ -1,4 +1,3 @@
-
 "use server";
 
 import connectToDatabase from "@/lib/db";
@@ -27,6 +26,51 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
     : "Something went wrong";
+}
+
+function isValidPrice(price: number): boolean {
+  return (
+    Number.isFinite(price) &&
+    price > 0 &&
+    Math.abs(price * 100 - Math.round(price * 100)) <= 1e-6
+  );
+}
+
+/**
+ * Normalizes and validates product image URLs (HTTPS/HTTP, data URIs, or local /public paths).
+ */
+function normalizeProductImageUrl(raw: string): { valid: boolean; value: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, value: "" };
+  }
+
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) {
+    return { valid: true, value: trimmed };
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return { valid: true, value: trimmed };
+      }
+    } catch {
+      return { valid: false, value: "" };
+    }
+  }
+
+  // Reject other explicit schemes such as javascript:, file:, etc.
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) {
+    return { valid: false, value: "" };
+  }
+
+  let localPath = trimmed.replace(/^\/public/, "");
+  if (!localPath.startsWith("/")) {
+    localPath = `/${localPath}`;
+  }
+  localPath = localPath.replace(/ /g, "%20");
+  return { valid: true, value: localPath };
 }
 
 export async function createProduct(formData: FormData) {
@@ -59,11 +103,7 @@ export async function createProduct(formData: FormData) {
     const price = Number(priceValue);
     const stock = Number(stockValue);
 
-    if (
-      !Number.isFinite(price) ||
-      price <= 0 ||
-      !Number.isInteger(price * 100)
-    ) {
+    if (!isValidPrice(price)) {
       return { error: "Invalid product price" };
     }
 
@@ -71,20 +111,18 @@ export async function createProduct(formData: FormData) {
       return { error: "Invalid stock quantity" };
     }
 
-    await connectToDatabase();
-
-    let finalImageUrl =
-      typeof imageUrl === "string" ? imageUrl.trim() : "";
-
-    if (finalImageUrl && !finalImageUrl.startsWith("http")) {
-      finalImageUrl = finalImageUrl.replace(/^\/public/, "");
-      finalImageUrl = finalImageUrl.replace(/ /g, "%20");
+    const normalizedImg = normalizeProductImageUrl(
+      typeof imageUrl === "string" ? imageUrl : ""
+    );
+    if (!normalizedImg.valid) {
+      return { error: "Invalid product image URL" };
     }
 
-    const randomSeed = Date.now().toString();
+    await connectToDatabase();
 
-    const finalImages = finalImageUrl
-      ? [finalImageUrl]
+    const randomSeed = Date.now().toString();
+    const finalImages = normalizedImg.value
+      ? [normalizedImg.value]
       : [`https://picsum.photos/seed/${randomSeed}/600/800`];
 
     const newProduct = new Product({
@@ -99,6 +137,7 @@ export async function createProduct(formData: FormData) {
 
     await newProduct.save();
 
+    revalidatePath("/");
     revalidatePath("/admin/products");
     revalidatePath("/shop");
 
@@ -145,16 +184,19 @@ export async function updateProduct(
     const price = Number(priceValue);
     const stock = Number(stockValue);
 
-    if (
-      !Number.isFinite(price) ||
-      price <= 0 ||
-      !Number.isInteger(price * 100)
-    ) {
+    if (!isValidPrice(price)) {
       return { error: "Invalid product price" };
     }
 
     if (!Number.isInteger(stock) || stock < 0) {
       return { error: "Invalid stock quantity" };
+    }
+
+    const normalizedImg = normalizeProductImageUrl(
+      typeof imageUrl === "string" ? imageUrl : ""
+    );
+    if (!normalizedImg.valid) {
+      return { error: "Invalid product image URL" };
     }
 
     await connectToDatabase();
@@ -168,20 +210,21 @@ export async function updateProduct(
       type: type.trim(),
     };
 
-    if (typeof imageUrl === "string" && imageUrl.trim()) {
-      updateData.images = [imageUrl.trim()];
+    if (normalizedImg.value) {
+      updateData.images = [normalizedImg.value];
     }
 
     const updatedProduct = await Product.findByIdAndUpdate(
       id,
       updateData,
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     );
 
     if (!updatedProduct) {
       return { error: "Product not found" };
     }
 
+    revalidatePath("/");
     revalidatePath("/admin/products");
     revalidatePath(`/admin/products/${id}/edit`);
     revalidatePath("/shop");
@@ -211,6 +254,7 @@ export async function deleteProduct(id: string) {
       return { error: "Product not found" };
     }
 
+    revalidatePath("/");
     revalidatePath("/admin/products");
     revalidatePath("/shop");
     revalidatePath(`/shop/${id}`);

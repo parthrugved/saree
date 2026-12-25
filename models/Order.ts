@@ -52,6 +52,8 @@ const OrderSchema = new Schema(
   {
     razorpay_order_id: {
       type: String,
+      index: true,
+      sparse: true,
     },
 
     razorpay_payment_id: {

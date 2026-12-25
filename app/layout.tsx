@@ -9,9 +9,32 @@ import { CartDrawer } from "@/components/CartDrawer";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfair" });
 
+function resolveMetadataBase(): URL {
+  const raw = process.env.NEXTAUTH_URL;
+  if (raw) {
+    try {
+      return new URL(raw);
+    } catch {
+      // Fall through to production domain
+    }
+  }
+  return new URL("https://sareekraft.in");
+}
+
 export const metadata: Metadata = {
-  title: "Sareekraft | Premium Ready-to-Wear Sarees",
-  description: "Elegance redefined. Ready-to-wear sarees draped in 15 seconds, combining traditional craftsmanship with modern convenience.",
+  metadataBase: resolveMetadataBase(),
+  title: {
+    default: "Sareekraft | Premium Ready-to-Wear Sarees",
+    template: "%s | Sareekraft",
+  },
+  description:
+    "Elegance redefined. Ready-to-wear sarees draped in 15 seconds, combining traditional craftsmanship with modern convenience.",
+  openGraph: {
+    title: "Sareekraft | Premium Ready-to-Wear Sarees",
+    description:
+      "Elegance redefined. Ready-to-wear sarees draped in 15 seconds, combining traditional craftsmanship with modern convenience.",
+    type: "website",
+  },
 };
 
 export default function RootLayout({

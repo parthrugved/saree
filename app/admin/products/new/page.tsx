@@ -123,7 +123,8 @@ export default function AddProductPage() {
                   type="number"
                   name="price"
                   required
-                  min="0"
+                  min="0.01"
+                  step="0.01"
                   className="w-full px-4 py-2 border rounded-lg bg-transparent dark:border-gray-700 focus:ring-2 focus:ring-amber-500"
                 />
               </div>

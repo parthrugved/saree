@@ -8,6 +8,10 @@ import connectToDatabase from "@/lib/db";
 // import Order from "@/models/Order";
 import WebhookEvent from "@/models/WebhookEvent";
 import { reconcileCapturedPayment } from "@/lib/payment-reconciliation";
+import {
+  isTransactionUnsupportedError,
+  supportsMongoTransactions,
+} from "@/lib/inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -217,56 +221,72 @@ export async function POST(req: Request) {
 
     await connectToDatabase();
 
+    const paymentData = {
+      orderId: razorpayOrderId,
+      paymentId,
+      amount: payment.amount as number,
+      currency: payment.currency,
+    };
+
+    const runWebhookReconciliation = async (
+      txSession: mongoose.ClientSession | null
+    ) => {
+      // Unique eventId prevents the same webhook event
+      // from being processed more than once.
+      await WebhookEvent.create(
+        [
+          {
+            eventId,
+            eventType,
+            paymentId,
+            razorpayOrderId,
+            status: "received",
+            receivedAt: new Date(),
+          },
+        ],
+        txSession ? { session: txSession } : undefined
+      );
+
+      const outcome = await reconcileCapturedPayment(paymentData, txSession);
+
+      if (outcome === "not_found" || outcome === "conflict") {
+        if (!txSession) {
+          await WebhookEvent.deleteOne({ eventId, status: "received" });
+        }
+        throw new Error(`Webhook payment reconciliation failed: ${outcome}`);
+      }
+
+      await WebhookEvent.updateOne(
+        { eventId },
+        {
+          $set: {
+            status: "processed",
+            processedAt: new Date(),
+          },
+        },
+        txSession ? { session: txSession } : undefined
+      );
+    };
+
+    if (!(await supportsMongoTransactions())) {
+      await runWebhookReconciliation(null);
+      return NextResponse.json({ received: true });
+    }
+
     const session = await mongoose.startSession();
 
     try {
-      await session.withTransaction(async () => {
-        // Unique eventId prevents the same webhook event
-        // from being processed more than once.
-        await WebhookEvent.create(
-          [
-            {
-              eventId,
-              eventType,
-              paymentId,
-              razorpayOrderId,
-              status: "received",
-              receivedAt: new Date(),
-            },
-          ],
-          { session }
-        );
-
-        const outcome = await reconcileCapturedPayment(
-          {
-            orderId: razorpayOrderId,
-            paymentId,
-            amount: payment.amount as number,
-            currency: payment.currency,
-          },
-          session
-        );
-
-        if (
-          outcome === "not_found" ||
-          outcome === "conflict"
-        ) {
-          throw new Error(
-            `Webhook payment reconciliation failed: ${outcome}`
-          );
+      try {
+        await session.withTransaction(async () => {
+          await runWebhookReconciliation(session);
+        });
+      } catch (txError) {
+        if (isTransactionUnsupportedError(txError)) {
+          await runWebhookReconciliation(null);
+        } else {
+          throw txError;
         }
-
-        await WebhookEvent.updateOne(
-          { eventId },
-          {
-            $set: {
-              status: "processed",
-              processedAt: new Date(),
-            },
-          },
-          { session }
-        );
-      });
+      }
 
       return NextResponse.json({ received: true });
     } finally {

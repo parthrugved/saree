@@ -1,22 +1,44 @@
-
 import connectToDatabase from "@/lib/db";
 import Feedback from "@/models/Feedback";
 import { Star } from "lucide-react";
+import { requireAdmin } from "@/lib/admin-auth";
+import { AdminDbErrorBanner } from "@/components/AdminDbErrorBanner";
+import type { Types } from "mongoose";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminFeedback() {
-  await connectToDatabase();
+interface LeanFeedbackItem {
+  _id: Types.ObjectId | string;
+  name: string;
+  email: string;
+  message: string;
+  rating: number;
+  createdAt?: Date | string;
+}
 
-  const feedbacks = await Feedback.find({})
-    .sort({ createdAt: -1 })
-    .lean();
+export default async function AdminFeedback() {
+  await requireAdmin();
+
+  let feedbacks: LeanFeedbackItem[] = [];
+  let dbUnavailable = false;
+
+  try {
+    await connectToDatabase();
+    feedbacks = (await Feedback.find({})
+      .sort({ createdAt: -1 })
+      .lean()) as LeanFeedbackItem[];
+  } catch (error) {
+    console.error("Failed to fetch admin feedback:", error);
+    dbUnavailable = true;
+  }
 
   return (
     <div>
       <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-8">
         Customer Feedback
       </h1>
+
+      {dbUnavailable && <AdminDbErrorBanner />}
 
       <div className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border border-gray-100 dark:border-gray-800 overflow-hidden">
         <div className="overflow-x-auto">
@@ -34,7 +56,9 @@ export default async function AdminFeedback() {
               {feedbacks.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="px-6 py-8 text-center text-gray-500">
-                    No feedback received yet.
+                    {dbUnavailable
+                      ? "Unable to load customer feedback."
+                      : "No feedback received yet."}
                   </td>
                 </tr>
               ) : (

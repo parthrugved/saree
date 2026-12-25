@@ -8,6 +8,10 @@ import {
   reconcileCapturedPayment,
   type VerificationOutcome,
 } from "@/lib/payment-reconciliation";
+import {
+  isTransactionUnsupportedError,
+  supportsMongoTransactions,
+} from "@/lib/inventory";
 
 export async function POST(req: Request) {
   const keyId = process.env.RAZORPAY_KEY_ID;
@@ -115,63 +119,74 @@ export async function POST(req: Request) {
 
     await connectToDatabase();
 
-    const session = await mongoose.startSession();
+    const paymentData = {
+      orderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+      amount: verifiedAmount,
+      currency: payment.currency,
+    };
 
-    try {
-      const result: { outcome: VerificationOutcome } = {
-        outcome: "conflict",
-      };
+    const result: { outcome: VerificationOutcome } = {
+      outcome: "conflict",
+    };
 
-      await session.withTransaction(async () => {
-        result.outcome = await reconcileCapturedPayment(
-          {
-            orderId: razorpay_order_id,
-            paymentId: razorpay_payment_id,
-            amount: verifiedAmount,
-            currency: payment.currency,
-          },
-          session
-        );
-      });
+    if (!(await supportsMongoTransactions())) {
+      result.outcome = await reconcileCapturedPayment(paymentData, null);
+    } else {
+      const session = await mongoose.startSession();
 
-      switch (result.outcome) {
-        case "paid":
-          return NextResponse.json({
-            message: "Payment verified successfully",
+      try {
+        try {
+          await session.withTransaction(async () => {
+            result.outcome = await reconcileCapturedPayment(paymentData, session);
           });
-
-        case "already_paid":
-          return NextResponse.json({
-            message: "Payment already verified",
-          });
-
-        case "refund_required":
-          return NextResponse.json(
-            {
-              error:
-                "Payment was captured after the inventory reservation expired. Refund review is required.",
-              refundRequired: true,
-            },
-            { status: 409 }
-          );
-
-        case "not_found":
-          return NextResponse.json(
-            { error: "Order not found" },
-            { status: 404 }
-          );
-
-        default:
-          return NextResponse.json(
-            {
-              error:
-                "Order could not be confirmed. Please contact support.",
-            },
-            { status: 409 }
-          );
+        } catch (txError) {
+          if (isTransactionUnsupportedError(txError)) {
+            result.outcome = await reconcileCapturedPayment(paymentData, null);
+          } else {
+            throw txError;
+          }
+        }
+      } finally {
+        await session.endSession();
       }
-    } finally {
-      await session.endSession();
+    }
+
+    switch (result.outcome) {
+      case "paid":
+        return NextResponse.json({
+          message: "Payment verified successfully",
+        });
+
+      case "already_paid":
+        return NextResponse.json({
+          message: "Payment already verified",
+        });
+
+      case "refund_required":
+        return NextResponse.json(
+          {
+            error:
+              "Payment was captured after the inventory reservation expired. Refund review is required.",
+            refundRequired: true,
+          },
+          { status: 409 }
+        );
+
+      case "not_found":
+        return NextResponse.json(
+          { error: "Order not found" },
+          { status: 404 }
+        );
+
+      default:
+        return NextResponse.json(
+          {
+            error:
+              "Order could not be confirmed. Please contact support.",
+          },
+          { status: 409 }
+        );
     }
   } catch (error: unknown) {
     console.error("Payment verification error:", error);

@@ -3,7 +3,8 @@
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { Filter, X, ChevronDown } from "lucide-react";
+import { Filter, X, ChevronDown, AlertTriangle } from "lucide-react";
+import { getSafeImageSrc } from "@/lib/image-url";
 
 interface Product {
   _id: string;
@@ -12,16 +13,31 @@ interface Product {
   images?: string[];
   fabric: string;
   type: string;
+  stock?: number;
 }
 
 type SortOption = "featured" | "price-low-high" | "price-high-low";
 
-export function ShopProductGrid({ products }: { products: Product[] }) {
-  const [sortBy, setSortBy] = useState<SortOption>("featured");
-  const [showFilters, setShowFilters] = useState(false);
-  const [selectedFabrics, setSelectedFabrics] = useState<string[]>([]);
-  const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
+function findMatchingFilters(options: string[], query?: string): string[] {
+  if (!query) return [];
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [];
+  return options.filter((opt) =>
+    opt.toLowerCase().includes(normalized)
+  );
+}
 
+export function ShopProductGrid({
+  products,
+  initialFabric,
+  initialType,
+  dbUnavailable = false,
+}: {
+  products: Product[];
+  initialFabric?: string;
+  initialType?: string;
+  dbUnavailable?: boolean;
+}) {
   // Extract unique fabric and type values for filter options
   const fabrics = useMemo(
     () => [...new Set(products.map((p) => p.fabric).filter(Boolean))],
@@ -30,6 +46,15 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
   const types = useMemo(
     () => [...new Set(products.map((p) => p.type).filter(Boolean))],
     [products]
+  );
+
+  const [sortBy, setSortBy] = useState<SortOption>("featured");
+  const [showFilters, setShowFilters] = useState(false);
+  const [selectedFabrics, setSelectedFabrics] = useState<string[]>(() =>
+    findMatchingFilters(fabrics, initialFabric)
+  );
+  const [selectedTypes, setSelectedTypes] = useState<string[]>(() =>
+    findMatchingFilters(types, initialType)
   );
 
   // Filter then sort
@@ -96,6 +121,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
         </div>
         <div className="flex items-center gap-4">
           <button
+            type="button"
             onClick={() => setShowFilters(!showFilters)}
             className={`flex items-center gap-2 border px-4 py-2 rounded-full text-sm font-medium transition-colors ${
               showFilters || activeFilterCount > 0
@@ -114,6 +140,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
 
           <div className="relative">
             <select
+              aria-label="Sort products"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortOption)}
               className="appearance-none border border-gray-300 dark:border-gray-700 bg-transparent dark:bg-black pl-4 pr-10 py-2 rounded-full text-sm font-medium focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
@@ -134,6 +161,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
             <h3 className="font-medium text-gray-900 dark:text-white">Filter by</h3>
             {activeFilterCount > 0 && (
               <button
+                type="button"
                 onClick={clearFilters}
                 className="text-sm text-amber-600 hover:text-amber-700 font-medium transition-colors"
               >
@@ -152,6 +180,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
                 <div className="flex flex-wrap gap-2">
                   {fabrics.map((fabric) => (
                     <button
+                      type="button"
                       key={fabric}
                       onClick={() => toggleFabric(fabric)}
                       className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors border ${
@@ -176,6 +205,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
                 <div className="flex flex-wrap gap-2">
                   {types.map((type) => (
                     <button
+                      type="button"
                       key={type}
                       onClick={() => toggleType(type)}
                       className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors border ${
@@ -200,6 +230,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
           <span className="text-sm text-gray-500 dark:text-gray-400">Active filters:</span>
           {selectedFabrics.map((fabric) => (
             <button
+              type="button"
               key={`fab-${fabric}`}
               onClick={() => toggleFabric(fabric)}
               className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200 transition-colors hover:bg-amber-200 dark:hover:bg-amber-800"
@@ -210,6 +241,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
           ))}
           {selectedTypes.map((type) => (
             <button
+              type="button"
               key={`type-${type}`}
               onClick={() => toggleType(type)}
               className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200 transition-colors hover:bg-amber-200 dark:hover:bg-amber-800"
@@ -219,6 +251,7 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
             </button>
           ))}
           <button
+            type="button"
             onClick={clearFilters}
             className="text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 ml-1 underline"
           >
@@ -227,17 +260,40 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
         </div>
       )}
 
-      {/* Product grid */}
-      {filteredAndSorted.length === 0 ? (
+      {/* Database unavailable state */}
+      {dbUnavailable ? (
+        <div className="flex flex-col items-center justify-center py-20 px-6 text-center rounded-2xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/50 dark:bg-amber-950/20">
+          <AlertTriangle className="h-10 w-10 text-amber-600 mb-3" />
+          <p className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+            Catalog temporarily unavailable
+          </p>
+          <p className="text-sm text-gray-600 dark:text-gray-400 max-w-md mb-6">
+            We are unable to reach our product database right now. Please refresh the page in a moment.
+          </p>
+          <Link
+            href="/shop"
+            className="bg-amber-600 hover:bg-amber-700 text-white px-6 py-2.5 rounded-full text-sm font-medium transition-colors"
+          >
+            Try Again
+          </Link>
+        </div>
+      ) : filteredAndSorted.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 text-gray-500 dark:text-gray-400">
           <p className="text-lg font-medium mb-2">No products found</p>
-          <p className="text-sm mb-4">Try adjusting your filters.</p>
-          <button
-            onClick={clearFilters}
-            className="text-amber-600 hover:text-amber-700 font-medium text-sm transition-colors"
-          >
-            Clear all filters
-          </button>
+          {activeFilterCount > 0 ? (
+            <>
+              <p className="text-sm mb-4">Try adjusting your filters.</p>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="text-amber-600 hover:text-amber-700 font-medium text-sm transition-colors"
+              >
+                Clear all filters
+              </button>
+            </>
+          ) : (
+            <p className="text-sm">Our collection is being updated. Check back soon.</p>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
@@ -248,11 +304,13 @@ export function ShopProductGrid({ products }: { products: Product[] }) {
               className="group cursor-pointer"
             >
               <div className="relative h-96 w-full overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-900 mb-4">
+                {product.stock === 0 && (
+                  <span className="absolute top-3 left-3 z-10 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white">
+                    Out of Stock
+                  </span>
+                )}
                 <Image
-                  src={
-                    product.images?.[0] ||
-                    `https://picsum.photos/seed/saree${product._id}/600/800`
-                  }
+                  src={getSafeImageSrc(product.images?.[0], product._id)}
                   alt={product.title}
                   fill
                   sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"

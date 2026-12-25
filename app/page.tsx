@@ -12,8 +12,9 @@ export default function Home() {
             src="https://picsum.photos/seed/saree-hero/2000/1000"
             alt="Beautiful saree draped elegantly"
             fill
+            sizes="100vw"
             className="object-cover"
-            priority
+            preload
           />
         </div>
         <div className="relative z-10 text-center px-4 max-w-4xl mx-auto">
@@ -84,28 +85,29 @@ export default function Home() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
             {/* Placeholder Products */}
-            {[1, 2, 3, 4,].map((i) => (
-              <div key={i} className="group cursor-pointer">
+            {[1, 2, 3, 4].map((i) => (
+              <Link href="/shop" key={i} className="group cursor-pointer block">
                 <div className="relative h-96 w-full overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-900 mb-4">
                   <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition-colors z-10" />
                   <div className="absolute bottom-4 left-4 right-4 z-20 translate-y-full group-hover:translate-y-0 transition-transform duration-300">
-                    <button className="w-full bg-white text-black py-3 rounded-full font-medium hover:bg-gray-100 shadow-lg">
+                    <span className="block w-full text-center bg-white text-black py-3 rounded-full font-medium hover:bg-gray-100 shadow-lg">
                       Quick View
-                    </button>
+                    </span>
                   </div>
                   <Image
                     src={`/products/linen%20cotton/linen${i}.png`}
-                    alt="Saree"
+                    alt="Linen Classic Ready-to-Wear Saree"
                     fill
+                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
                     className="object-cover group-hover:scale-105 transition-transform duration-700"
                   />
                 </div>
                 <div>
-                  <h3 className="font-medium text-lg text-gray-900 dark:text-white">Midnight Blue Silk</h3>
+                  <h3 className="font-medium text-lg text-gray-900 dark:text-white">Linen Classic</h3>
                   <p className="text-gray-500 dark:text-gray-400 text-sm mb-2">One-Minute Pre-Stitched</p>
                   <p className="font-semibold text-amber-600">₹1,499</p>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
           

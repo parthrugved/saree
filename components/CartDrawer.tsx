@@ -5,6 +5,7 @@ import { useCart } from "@/context/CartContext";
 import { X, Minus, Plus, ShoppingBag } from "lucide-react";
 import Image from "next/image";
 import Script from "next/script";
+import { getSafeImageSrc } from "@/lib/image-url";
 
 interface RazorpayPaymentResponse {
   razorpay_payment_id: string;
@@ -12,14 +13,23 @@ interface RazorpayPaymentResponse {
   razorpay_signature: string;
 }
 
+interface RazorpayFailureResponse {
+  error?: {
+    description?: string;
+  };
+}
+
 interface RazorpayOptions {
-  key?: string;
+  key: string;
   amount: number;
   currency: string;
   name: string;
   description: string;
   order_id: string;
   handler: (response: RazorpayPaymentResponse) => void | Promise<void>;
+  modal?: {
+    ondismiss?: () => void | Promise<void>;
+  };
   prefill?: {
     name?: string;
     email?: string;
@@ -32,6 +42,10 @@ interface RazorpayOptions {
 
 interface RazorpayInstance {
   open: () => void;
+  on: (
+    event: "payment.failed",
+    handler: (response: RazorpayFailureResponse) => void
+  ) => void;
 }
 
 interface RazorpayConstructor {
@@ -44,13 +58,34 @@ declare global {
   }
 }
 
+function normalizePhoneDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith("0")) {
+    return digits.slice(1);
+  }
+  return digits;
+}
+
 export function CartDrawer() {
-  const { cart, isCartOpen, setIsCartOpen, updateQuantity, removeFromCart, cartTotal, clearCart } = useCart();
-  const taxAmount = cartTotal * 0.05; // 5% GST
+  const {
+    cart,
+    isCartOpen,
+    setIsCartOpen,
+    updateQuantity,
+    removeFromCart,
+    cartTotal,
+    clearCart,
+  } = useCart();
+  const taxAmount = Math.round(cartTotal * 0.05 * 100) / 100; // 5% GST
   const finalTotal = cartTotal + taxAmount;
-  
+
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [step, setStep] = useState<"cart" | "shipping">("cart");
+  const [checkoutError, setCheckoutError] = useState("");
+  const [checkoutSuccess, setCheckoutSuccess] = useState("");
   const [shippingDetails, setShippingDetails] = useState({
     name: "",
     email: "",
@@ -58,237 +93,477 @@ export function CartDrawer() {
     address: "",
     city: "",
     state: "",
-    pincode: ""
+    pincode: "",
   });
 
   const handleClose = () => {
     setIsCartOpen(false);
-    setTimeout(() => setStep("cart"), 300);
+    setTimeout(() => {
+      setStep("cart");
+      setCheckoutError("");
+      setCheckoutSuccess("");
+    }, 300);
+  };
+
+  const validateForm = (): string | null => {
+    const { name, email, phone, address, city, state, pincode } =
+      shippingDetails;
+    if (!name.trim()) return "Please enter your full name.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return "Please enter a valid email address.";
+    }
+    const normalizedPhone = normalizePhoneDigits(phone);
+    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      return "Please enter a valid 10-digit Indian mobile number.";
+    }
+    if (!address.trim()) return "Please enter your full delivery address.";
+    if (!city.trim() || !state.trim()) {
+      return "Please enter your city and state.";
+    }
+    if (!/^\d{6}$/.test(pincode.trim())) {
+      return "Please enter a valid 6-digit PIN code.";
+    }
+    return null;
   };
 
   const handleCheckout = async () => {
+    setCheckoutError("");
+    setCheckoutSuccess("");
+
+    const validationError = validateForm();
+    if (validationError) {
+      setCheckoutError(validationError);
+      return;
+    }
+
+    const razorpayKey = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+    if (!razorpayKey) {
+      setCheckoutError("Payment gateway is not configured.");
+      return;
+    }
+
+    if (!window.Razorpay) {
+      setCheckoutError(
+        "Payment gateway is still loading. Please try again in a moment."
+      );
+      return;
+    }
+
     try {
       setIsCheckingOut(true);
-      
+
       const res = await fetch("/api/razorpay/order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: finalTotal, cart: cart, shippingDetails }),
+        body: JSON.stringify({
+          amount: finalTotal,
+          cart,
+          shippingDetails,
+        }),
       });
-      
+
       if (!res.ok) {
-        let errorMsg = "Failed to create order";
+        let errorMsg = "Unable to create payment order";
         try {
-          const errorData = await res.json();
+          const errorData = (await res.json()) as { error?: string };
           errorMsg = errorData.error || errorMsg;
         } catch {
-          // Ignore JSON parse error and use default message
+          // Use default message if response body is not JSON
         }
-        throw new Error(errorMsg);
+        setCheckoutError(errorMsg);
+        setIsCheckingOut(false);
+        return;
       }
-      const { orderId, amount, currency } = await res.json();
-      
+
+      const { orderId, dbOrderId, cancelToken, amount, currency } =
+        (await res.json()) as {
+          orderId: string;
+          dbOrderId: string;
+          cancelToken?: string;
+          amount: number;
+          currency: string;
+        };
+
+      let paymentHandled = false;
+
+      const releaseReservation = async () => {
+        if (!cancelToken) return;
+        try {
+          await fetch("/api/razorpay/cancel", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ orderId, dbOrderId, cancelToken }),
+          });
+        } catch {
+          // Cron cleanup will release the reservation on expiry.
+        }
+      };
+
       const options: RazorpayOptions = {
-        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID, // Enter the Key ID generated from the Dashboard
+        key: razorpayKey,
         amount,
         currency,
         name: "Sareekraft",
-        description: "Test Transaction",
+        description: "Sareekraft Order Payment",
         order_id: orderId,
         handler: async function (response: RazorpayPaymentResponse) {
-          const verifyRes = await fetch("/api/razorpay/verify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(response),
-          });
-          
-          if (verifyRes.ok) {
-            alert("Payment successful!");
-            clearCart();
-            handleClose();
-          } else {
-            alert("Payment verification failed");
+          paymentHandled = true;
+          try {
+            const verifyRes = await fetch("/api/razorpay/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(response),
+            });
+
+            if (verifyRes.ok) {
+              clearCart();
+              setCheckoutSuccess(
+                "Payment successful! Thank you for shopping with Sareekraft."
+              );
+              setStep("cart");
+            } else {
+              const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+                error?: string;
+              };
+              setCheckoutError(
+                verifyData.error || "Payment verification failed."
+              );
+            }
+          } catch {
+            setCheckoutError(
+              "Unable to verify payment right now. If charged, our team will reconcile your order shortly."
+            );
+          } finally {
+            setIsCheckingOut(false);
           }
         },
+        modal: {
+          ondismiss: async function () {
+            if (!paymentHandled) {
+              await releaseReservation();
+              setIsCheckingOut(false);
+            }
+          },
+        },
         prefill: {
-          name: shippingDetails.name || "Test User",
-          email: shippingDetails.email || "test@example.com",
-          contact: shippingDetails.phone || "9999999999"
+          name: shippingDetails.name.trim(),
+          email: shippingDetails.email.trim(),
+          contact: normalizePhoneDigits(shippingDetails.phone),
         },
         theme: {
-          color: "#d97706"
-        }
+          color: "#d97706",
+        },
       };
-      
-      if (!window.Razorpay) {
-        throw new Error("Razorpay SDK is not loaded. Please try again.");
-      }
+
       const rzp = new window.Razorpay(options);
+      rzp.on("payment.failed", (failure: RazorpayFailureResponse) => {
+        paymentHandled = true;
+        void releaseReservation();
+        setCheckoutError(
+          failure.error?.description ||
+            "Payment failed. Please try again."
+        );
+        setIsCheckingOut(false);
+      });
       rzp.open();
     } catch (error: unknown) {
-      console.error(error);
-      const message = error instanceof Error ? error.message : "Something went wrong";
-      alert(message);
-    } finally {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Network error while starting checkout. Please try again.";
+      setCheckoutError(message);
       setIsCheckingOut(false);
     }
   };
 
-  if (!isCartOpen) return null;
-
   return (
     <>
-      <Script src="https://checkout.razorpay.com/v1/checkout.js" />
-      <div className="fixed inset-0 z-[100] flex justify-end">
-      {/* Backdrop */}
-      <div 
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
-        onClick={handleClose}
+      <Script
+        src="https://checkout.razorpay.com/v1/checkout.js"
+        strategy="afterInteractive"
       />
-      
-      {/* Drawer */}
-      <div className="relative w-full max-w-md bg-white dark:bg-gray-950 shadow-2xl h-full flex flex-col animate-in slide-in-from-right duration-300">
-        <div className="flex items-center justify-between p-6 border-b border-gray-100 dark:border-gray-800">
-          <h2 className="text-xl font-medium flex items-center gap-2">
-            <ShoppingBag className="h-5 w-5" /> Your Cart
-          </h2>
-          <button 
+      {isCartOpen && (
+        <div className="fixed inset-0 z-[100] flex justify-end">
+          {/* Backdrop */}
+          <div
+            className="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
             onClick={handleClose}
-            className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+          />
 
-        <div className="flex-1 overflow-y-auto p-6">
-          {step === "cart" ? (
-            cart.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full text-gray-500 dark:text-gray-400 space-y-4">
-                <ShoppingBag className="h-16 w-16 opacity-20" />
-                <p>Your cart is empty.</p>
-                <button 
-                  onClick={handleClose}
-                  className="text-amber-600 font-medium hover:underline"
-                >
-                  Continue Shopping
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                {cart.map((item) => (
-                  <div key={item.id} className="flex gap-4 border-b border-gray-100 dark:border-gray-800 pb-6">
-                    <div className="h-24 w-20 relative rounded-md overflow-hidden bg-gray-100 dark:bg-gray-900 flex-shrink-0">
-                      {/* Placeholder div if image not ready, next/image requires valid path */}
-                      {item.image ? (
-                          <Image
-                              src={item.image}
-                              alt={item.title}
-                              fill
-                              className="object-cover"
-                          />
-                      ) : (
-                          <div className="w-full h-full bg-gray-200 dark:bg-gray-800" />
-                      )}
-                    </div>
-                    <div className="flex flex-col flex-1 justify-between">
-                      <div>
-                        <h3 className="font-medium text-gray-900 dark:text-white line-clamp-2 text-sm">{item.title}</h3>
-                        <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">₹{item.price.toLocaleString()}</p>
-                      </div>
-                      <div className="flex items-center justify-between mt-2">
-                        <div className="flex items-center border border-gray-200 dark:border-gray-700 rounded-md">
-                          <button 
-                            onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                            className="px-2 py-1 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="text-sm w-8 text-center">{item.quantity}</span>
-                          <button 
-                            onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                            className="px-2 py-1 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                        </div>
-                        <button 
-                          onClick={() => removeFromCart(item.id)}
-                          className="text-xs text-red-500 hover:text-red-700 transition-colors font-medium"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )
-          ) : (
-            <div className="space-y-4">
-              <h3 className="font-medium text-lg mb-4">Shipping Details</h3>
-              <div className="space-y-3">
-                <input type="text" placeholder="Full Name" required className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900" value={shippingDetails.name} onChange={e => setShippingDetails({...shippingDetails, name: e.target.value})} />
-                <input type="email" placeholder="Email Address" required className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900" value={shippingDetails.email} onChange={e => setShippingDetails({...shippingDetails, email: e.target.value})} />
-                <input type="tel" placeholder="Phone Number" required className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900" value={shippingDetails.phone} onChange={e => setShippingDetails({...shippingDetails, phone: e.target.value})} />
-                <textarea placeholder="Full Address" required className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900 h-24 resize-none" value={shippingDetails.address} onChange={e => setShippingDetails({...shippingDetails, address: e.target.value})} />
-                <div className="grid grid-cols-2 gap-3">
-                  <input type="text" placeholder="City" required className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900" value={shippingDetails.city} onChange={e => setShippingDetails({...shippingDetails, city: e.target.value})} />
-                  <input type="text" placeholder="State" required className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900" value={shippingDetails.state} onChange={e => setShippingDetails({...shippingDetails, state: e.target.value})} />
-                </div>
-                <input type="text" placeholder="PIN Code" required className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900" value={shippingDetails.pincode} onChange={e => setShippingDetails({...shippingDetails, pincode: e.target.value})} />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {cart.length > 0 && (
-          <div className="border-t border-gray-100 dark:border-gray-800 p-6 bg-gray-50 dark:bg-gray-950">
-            <div className="flex justify-between text-base font-medium mb-2">
-              <span>Subtotal</span>
-              <span>₹{cartTotal.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between text-base font-medium text-gray-600 dark:text-gray-400 mb-2">
-              <span>Tax (5% GST)</span>
-              <span>₹{taxAmount.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between text-lg font-bold mb-6 border-t border-gray-200 dark:border-gray-700 pt-4 mt-2">
-              <span>Total</span>
-              <span>₹{finalTotal.toLocaleString()}</span>
-            </div>
-            
-            {step === "cart" ? (
-              <button 
-                onClick={() => setStep("shipping")}
-                className="w-full bg-amber-600 hover:bg-amber-700 text-white py-4 rounded-full font-medium transition-colors shadow-md shadow-amber-600/20"
+          {/* Drawer */}
+          <div className="relative w-full max-w-md bg-white dark:bg-gray-950 shadow-2xl h-full flex flex-col animate-in slide-in-from-right duration-300">
+            <div className="flex items-center justify-between p-6 border-b border-gray-100 dark:border-gray-800">
+              <h2 className="text-xl font-medium flex items-center gap-2">
+                <ShoppingBag className="h-5 w-5" /> Your Cart
+              </h2>
+              <button
+                type="button"
+                aria-label="Close cart"
+                onClick={handleClose}
+                className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors"
               >
-                Proceed to Checkout
+                <X className="h-5 w-5" />
               </button>
-            ) : (
-              <div className="flex gap-3">
-                <button 
-                  onClick={() => setStep("cart")}
-                  className="w-1/3 bg-gray-200 hover:bg-gray-300 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-900 dark:text-white py-4 rounded-full font-medium transition-colors"
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6">
+              {checkoutSuccess && (
+                <div className="mb-4 rounded-lg bg-green-50 dark:bg-green-900/20 p-4 text-sm text-green-800 dark:text-green-300">
+                  {checkoutSuccess}
+                </div>
+              )}
+
+              {checkoutError && (
+                <div className="mb-4 rounded-lg bg-red-50 dark:bg-red-900/20 p-4 text-sm text-red-800 dark:text-red-300">
+                  {checkoutError}
+                </div>
+              )}
+
+              {step === "cart" ? (
+                cart.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-full text-gray-500 dark:text-gray-400 space-y-4">
+                    <ShoppingBag className="h-16 w-16 opacity-20" />
+                    <p>Your cart is empty.</p>
+                    <button
+                      type="button"
+                      onClick={handleClose}
+                      className="text-amber-600 font-medium hover:underline"
+                    >
+                      Continue Shopping
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    {cart.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex gap-4 border-b border-gray-100 dark:border-gray-800 pb-6"
+                      >
+                        <div className="h-24 w-20 relative rounded-md overflow-hidden bg-gray-100 dark:bg-gray-900 flex-shrink-0">
+                          <Image
+                            src={getSafeImageSrc(item.image, item.id)}
+                            alt={item.title}
+                            fill
+                            sizes="80px"
+                            className="object-cover"
+                          />
+                        </div>
+                        <div className="flex flex-col flex-1 justify-between">
+                          <div>
+                            <h3 className="font-medium text-gray-900 dark:text-white line-clamp-2 text-sm">
+                              {item.title}
+                            </h3>
+                            <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">
+                              ₹{item.price.toLocaleString()}
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-between mt-2">
+                            <div className="flex items-center border border-gray-200 dark:border-gray-700 rounded-md">
+                              <button
+                                type="button"
+                                aria-label={`Decrease quantity of ${item.title}`}
+                                onClick={() =>
+                                  updateQuantity(item.id, item.quantity - 1)
+                                }
+                                className="px-2 py-1 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                              >
+                                <Minus className="h-3 w-3" />
+                              </button>
+                              <span className="text-sm w-8 text-center">
+                                {item.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Increase quantity of ${item.title}`}
+                                onClick={() =>
+                                  updateQuantity(item.id, item.quantity + 1)
+                                }
+                                className="px-2 py-1 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removeFromCart(item.id)}
+                              className="text-xs text-red-500 hover:text-red-700 transition-colors font-medium"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (
+                <form
+                  id="checkout-shipping-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleCheckout();
+                  }}
+                  className="space-y-4"
                 >
-                  Back
-                </button>
-                <button 
-                  onClick={handleCheckout}
-                  disabled={isCheckingOut || !shippingDetails.name || !shippingDetails.phone || !shippingDetails.address}
-                  className="w-2/3 bg-amber-600 hover:bg-amber-700 text-white py-4 rounded-full font-medium transition-colors shadow-md shadow-amber-600/20 disabled:opacity-50"
-                >
-                  {isCheckingOut ? "Processing..." : "Pay with Razorpay"}
-                </button>
+                  <h3 className="font-medium text-lg mb-4">Shipping Details</h3>
+                  <div className="space-y-3">
+                    <input
+                      type="text"
+                      placeholder="Full Name"
+                      required
+                      className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900"
+                      value={shippingDetails.name}
+                      onChange={(e) =>
+                        setShippingDetails({
+                          ...shippingDetails,
+                          name: e.target.value,
+                        })
+                      }
+                    />
+                    <input
+                      type="email"
+                      placeholder="Email Address"
+                      required
+                      className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900"
+                      value={shippingDetails.email}
+                      onChange={(e) =>
+                        setShippingDetails({
+                          ...shippingDetails,
+                          email: e.target.value,
+                        })
+                      }
+                    />
+                    <input
+                      type="tel"
+                      placeholder="10-digit Mobile Number"
+                      required
+                      className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900"
+                      value={shippingDetails.phone}
+                      onChange={(e) =>
+                        setShippingDetails({
+                          ...shippingDetails,
+                          phone: e.target.value,
+                        })
+                      }
+                    />
+                    <textarea
+                      placeholder="Full Address"
+                      required
+                      className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900 h-24 resize-none"
+                      value={shippingDetails.address}
+                      onChange={(e) =>
+                        setShippingDetails({
+                          ...shippingDetails,
+                          address: e.target.value,
+                        })
+                      }
+                    />
+                    <div className="grid grid-cols-2 gap-3">
+                      <input
+                        type="text"
+                        placeholder="City"
+                        required
+                        className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900"
+                        value={shippingDetails.city}
+                        onChange={(e) =>
+                          setShippingDetails({
+                            ...shippingDetails,
+                            city: e.target.value,
+                          })
+                        }
+                      />
+                      <input
+                        type="text"
+                        placeholder="State"
+                        required
+                        className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900"
+                        value={shippingDetails.state}
+                        onChange={(e) =>
+                          setShippingDetails({
+                            ...shippingDetails,
+                            state: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="6-digit PIN Code"
+                      required
+                      maxLength={6}
+                      className="w-full p-3 border border-gray-200 dark:border-gray-800 rounded-lg dark:bg-gray-900"
+                      value={shippingDetails.pincode}
+                      onChange={(e) =>
+                        setShippingDetails({
+                          ...shippingDetails,
+                          pincode: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {cart.length > 0 && (
+              <div className="border-t border-gray-100 dark:border-gray-800 p-6 bg-gray-50 dark:bg-gray-950">
+                <div className="flex justify-between text-base font-medium mb-2">
+                  <span>Subtotal</span>
+                  <span>₹{cartTotal.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-base font-medium text-gray-600 dark:text-gray-400 mb-2">
+                  <span>Tax (5% GST)</span>
+                  <span>₹{taxAmount.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-lg font-bold mb-6 border-t border-gray-200 dark:border-gray-700 pt-4 mt-2">
+                  <span>Total</span>
+                  <span>₹{finalTotal.toLocaleString()}</span>
+                </div>
+
+                {step === "cart" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCheckoutError("");
+                      setCheckoutSuccess("");
+                      setStep("shipping");
+                    }}
+                    className="w-full bg-amber-600 hover:bg-amber-700 text-white py-4 rounded-full font-medium transition-colors shadow-md shadow-amber-600/20"
+                  >
+                    Proceed to Checkout
+                  </button>
+                ) : (
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCheckoutError("");
+                        setStep("cart");
+                      }}
+                      className="w-1/3 bg-gray-200 hover:bg-gray-300 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-900 dark:text-white py-4 rounded-full font-medium transition-colors"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="submit"
+                      form="checkout-shipping-form"
+                      disabled={isCheckingOut}
+                      className="w-2/3 bg-amber-600 hover:bg-amber-700 text-white py-4 rounded-full font-medium transition-colors shadow-md shadow-amber-600/20 disabled:opacity-50"
+                    >
+                      {isCheckingOut ? "Processing..." : "Pay with Razorpay"}
+                    </button>
+                  </div>
+                )}
+                <div className="mt-4 flex justify-center text-sm text-gray-500">
+                  <span className="flex items-center gap-2">
+                    Secured by Razorpay
+                  </span>
+                </div>
               </div>
             )}
-            <div className="mt-4 flex justify-center text-sm text-gray-500">
-              <span className="flex items-center gap-2">
-                Secured by Razorpay
-              </span>
-            </div>
           </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
     </>
   );
 }

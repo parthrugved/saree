@@ -1,4 +1,3 @@
-
 "use client";
 
 import React, {
@@ -30,6 +29,26 @@ type CartContextType = {
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
+function isValidCartItem(value: unknown): value is CartItem {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    item.id.length > 0 &&
+    typeof item.title === "string" &&
+    typeof item.price === "number" &&
+    Number.isFinite(item.price) &&
+    item.price > 0 &&
+    typeof item.quantity === "number" &&
+    Number.isInteger(item.quantity) &&
+    item.quantity >= 1 &&
+    item.quantity <= 99 &&
+    typeof item.image === "string"
+  );
+}
+
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -44,8 +63,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         const parsed: unknown = JSON.parse(savedCart);
 
         if (Array.isArray(parsed)) {
+          const validItems = parsed.filter(isValidCartItem);
           startTransition(() => {
-            setCart(parsed as CartItem[]);
+            setCart(validItems);
           });
         }
       }
@@ -62,17 +82,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isHydrated) return;
 
-    localStorage.setItem("sareekraft_cart", JSON.stringify(cart));
+    try {
+      localStorage.setItem("sareekraft_cart", JSON.stringify(cart));
+    } catch (error) {
+      console.error("Failed to save cart:", error);
+    }
   }, [cart, isHydrated]);
 
   const addToCart = (item: CartItem) => {
+    if (!isValidCartItem(item)) return;
+
     setCart((prev) => {
       const existing = prev.find((i) => i.id === item.id);
 
       if (existing) {
         return prev.map((i) =>
           i.id === item.id
-            ? { ...i, quantity: i.quantity + item.quantity }
+            ? { ...i, quantity: Math.min(99, i.quantity + item.quantity) }
             : i
         );
       }
@@ -88,7 +114,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateQuantity = (id: string, quantity: number) => {
-    if (quantity < 1) return;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return;
 
     setCart((prev) =>
       prev.map((i) => (i.id === id ? { ...i, quantity } : i))

@@ -1,4 +1,3 @@
-
 import mongoose, { ClientSession } from "mongoose";
 import Order from "@/models/Order";
 import Product from "@/models/Product";
@@ -19,18 +18,12 @@ interface CapturedPayment {
 
 export async function reconcileCapturedPayment(
   payment: CapturedPayment,
-  session: ClientSession
+  session: ClientSession | null
 ): Promise<VerificationOutcome> {
-  const {
-    orderId,
-    paymentId,
-    amount,
-    currency,
-  } = payment;
+  const { orderId, paymentId, amount, currency } = payment;
 
-  const order = await Order.findOne({
-    razorpay_order_id: orderId,
-  }).session(session);
+  const orderQuery = Order.findOne({ razorpay_order_id: orderId });
+  const order = session ? await orderQuery.session(session) : await orderQuery;
 
   if (!order) {
     return "not_found";
@@ -46,10 +39,7 @@ export async function reconcileCapturedPayment(
   }
 
   // Idempotency: accept the same payment again.
-  if (
-    order.reservationStatus === "paid" ||
-    order.status === "paid"
-  ) {
+  if (order.reservationStatus === "paid" || order.status === "paid") {
     return order.razorpay_payment_id === paymentId
       ? "already_paid"
       : "conflict";
@@ -85,10 +75,9 @@ export async function reconcileCapturedPayment(
           razorpay_payment_id: paymentId,
         },
       },
-      {
-        new: true,
-        session,
-      }
+      session
+        ? { returnDocument: "after", session }
+        : { returnDocument: "after" }
     );
 
     return updated ? "paid" : "conflict";
@@ -116,17 +105,16 @@ export async function reconcileCapturedPayment(
           razorpay_payment_id: paymentId,
         },
       },
-      {
-        new: true,
-        session,
-      }
+      session
+        ? { returnDocument: "after", session }
+        : { returnDocument: "after" }
     );
 
     if (!expiredOrder) {
       return "conflict";
     }
 
-    // Restore inventory in the same transaction.
+    // Restore inventory.
     for (const item of expiredOrder.items) {
       if (
         !item.id ||
@@ -144,13 +132,11 @@ export async function reconcileCapturedPayment(
         {
           $inc: { stock: item.quantity },
         },
-        { session }
+        session ? { session } : undefined
       );
 
       if (stockUpdate.modifiedCount !== 1) {
-        throw new Error(
-          `Could not restore stock for product ${item.id}.`
-        );
+        throw new Error(`Could not restore stock for product ${item.id}.`);
       }
     }
 
@@ -162,10 +148,7 @@ export async function reconcileCapturedPayment(
   if (
     order.reservationStatus === "expired" ||
     order.reservationStatus === "released" ||
-    (
-      order.reservationStatus === "reserved" &&
-      order.stockReleasedAt
-    )
+    (order.reservationStatus === "reserved" && order.stockReleasedAt)
   ) {
     const updated = await Order.findOneAndUpdate(
       {
@@ -180,10 +163,9 @@ export async function reconcileCapturedPayment(
           razorpay_payment_id: paymentId,
         },
       },
-      {
-        new: true,
-        session,
-      }
+      session
+        ? { returnDocument: "after", session }
+        : { returnDocument: "after" }
     );
 
     return updated ? "refund_required" : "conflict";

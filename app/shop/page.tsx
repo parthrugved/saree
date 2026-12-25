@@ -1,14 +1,15 @@
 import connectToDatabase from "@/lib/db";
 import Product from "@/models/Product";
 import { ShopProductGrid } from "@/components/ShopProductGrid";
+import type { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
 
-async function getProducts() {
-  await connectToDatabase();
-  const products = await Product.find({}).lean();
-  return products;
-}
+export const metadata: Metadata = {
+  title: "Shop Collection",
+  description:
+    "Browse Sareekraft's curated collection of ready-to-wear silk, cotton, and georgette sarees.",
+};
 
 interface RawProductItem {
   _id: unknown;
@@ -17,34 +18,49 @@ interface RawProductItem {
   images?: string[];
   fabric: string;
   type: string;
+  stock?: number;
 }
 
-export default async function ShopPage() {
-  const products = await getProducts();
+async function getProducts(): Promise<{
+  products: RawProductItem[];
+  dbUnavailable: boolean;
+}> {
+  try {
+    await connectToDatabase();
+    const products = (await Product.find({}).lean()) as RawProductItem[];
+    return { products, dbUnavailable: false };
+  } catch (error) {
+    console.error("Failed to fetch shop products:", error);
+    return { products: [], dbUnavailable: true };
+  }
+}
 
-  // If no products in DB yet, use dummy data
-  const displayProducts: RawProductItem[] = products.length > 0 ? products : Array.from({ length: 8 }).map((_, i) => ({
-    _id: i.toString(),
-    title: `Premium Ready-to-Wear Saree ${i + 1}`,
-    price: 8999 + i * 500,
-    images: [`https://picsum.photos/seed/saree${i}/600/800`],
-    fabric: i % 2 === 0 ? "Silk" : "Georgette",
-    type: "One-Minute"
-  }));
+export default async function ShopPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ type?: string; fabric?: string }>;
+}) {
+  const { type, fabric } = await searchParams;
+  const { products, dbUnavailable } = await getProducts();
 
-  // Serialize for the client component (strip Mongoose document metadata)
-  const serialized = displayProducts.map((p: RawProductItem) => ({
+  const serialized = products.map((p: RawProductItem) => ({
     _id: String(p._id),
     title: p.title,
     price: p.price,
     images: p.images || [],
     fabric: p.fabric,
     type: p.type,
+    stock: typeof p.stock === "number" ? p.stock : undefined,
   }));
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-      <ShopProductGrid products={serialized} />
+      <ShopProductGrid
+        products={serialized}
+        initialFabric={fabric}
+        initialType={type}
+        dbUnavailable={dbUnavailable}
+      />
     </div>
   );
 }
