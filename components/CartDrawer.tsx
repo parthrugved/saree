@@ -256,9 +256,9 @@ export function CartDrawer() {
       };
 
       const rzp = new window.Razorpay(options);
-      rzp.on("payment.failed", (failure: RazorpayFailureResponse) => {
+      rzp.on("payment.failed", async (failure: RazorpayFailureResponse) => {
         paymentHandled = true;
-        void releaseReservation();
+        await releaseReservation();
         setCheckoutError(
           failure.error?.description ||
             "Payment failed. Please try again."

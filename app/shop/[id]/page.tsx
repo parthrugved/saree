@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import mongoose from "mongoose";
 import connectToDatabase from "@/lib/db";
 import Product from "@/models/Product";
+import { cleanupExpiredReservations } from "@/lib/inventory";
 import { AddToCartButton } from "@/components/AddToCartButton";
 import { ShieldCheck, Truck, RefreshCw, AlertTriangle } from "lucide-react";
 import { getSafeImageSrc } from "@/lib/image-url";
@@ -32,6 +33,7 @@ async function getProduct(id: string): Promise<{
 
   try {
     await connectToDatabase();
+    await cleanupExpiredReservations(5);
     const product = await Product.findById(id).lean();
     if (!product) {
       return { product: null, dbUnavailable: false };

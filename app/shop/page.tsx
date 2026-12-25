@@ -1,5 +1,6 @@
 import connectToDatabase from "@/lib/db";
 import Product from "@/models/Product";
+import { cleanupExpiredReservations } from "@/lib/inventory";
 import { ShopProductGrid } from "@/components/ShopProductGrid";
 import type { Metadata } from "next";
 
@@ -27,6 +28,7 @@ async function getProducts(): Promise<{
 }> {
   try {
     await connectToDatabase();
+    await cleanupExpiredReservations(5);
     const products = (await Product.find({}).lean()) as RawProductItem[];
     return { products, dbUnavailable: false };
   } catch (error) {
