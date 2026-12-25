@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, Clock, Star, ShieldCheck } from "lucide-react";
+import heroBg from "@/public/background.png";
 
 export default function Home() {
   return (
@@ -9,7 +10,7 @@ export default function Home() {
       <section className="relative h-[80vh] flex items-center justify-center overflow-hidden bg-gray-900">
         <div className="absolute inset-0 z-0 opacity-60">
           <Image
-            src="https://picsum.photos/seed/saree-hero/2000/1000"
+            src={heroBg}
             alt="Beautiful saree draped elegantly"
             fill
             sizes="100vw"
@@ -18,9 +19,9 @@ export default function Home() {
           />
         </div>
         <div className="relative z-10 text-center px-4 max-w-4xl mx-auto">
-          <h1 className="text-4xl md:text-6xl lg:text-7xl font-serif font-bold text-white mb-6 drop-shadow-lg">
-            Draped in 15 Seconds.
-          </h1>
+          <p className="text-5xl md:text-5xl lg:text-5xl font-serif font-bold text-white mb-6 drop-shadow-lg">
+            Tradition Meets Modern Comfort
+          </p>
           <p className="text-xl md:text-2xl text-gray-200 mb-10 font-light drop-shadow-md">
             Experience the elegance of traditional sarees with the convenience of ready-to-wear modern design.
           </p>
