@@ -296,16 +296,16 @@ export function ShopProductGrid({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6 lg:gap-8">
           {filteredAndSorted.map((product) => (
             <Link
               href={`/shop/${product._id}`}
               key={product._id}
               className="group cursor-pointer"
             >
-              <div className="relative h-96 w-full overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-900 mb-4">
+              <div className="relative aspect-[3/4] sm:aspect-auto sm:h-96 w-full overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-900 mb-2 sm:mb-4">
                 {product.stock === 0 && (
-                  <span className="absolute top-3 left-3 z-10 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white">
+                  <span className="absolute top-2 left-2 sm:top-3 sm:left-3 z-10 rounded-full bg-red-600 px-2 py-0.5 sm:px-3 sm:py-1 text-[10px] sm:text-xs font-semibold text-white">
                     Out of Stock
                   </span>
                 )}
@@ -313,19 +313,19 @@ export function ShopProductGrid({
                   src={getSafeImageSrc(product.images?.[0], product._id)}
                   alt={product.title}
                   fill
-                  sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                  sizes="(max-width: 1024px) 50vw, 25vw"
                   className="object-cover group-hover:scale-105 transition-transform duration-700"
                 />
               </div>
               <div>
-                <h3 className="font-medium text-lg text-gray-900 dark:text-white line-clamp-1">
+                <h3 className="font-medium text-sm sm:text-lg text-gray-900 dark:text-white line-clamp-1">
                   {product.title}
                 </h3>
-                <div className="flex justify-between items-center mt-1">
-                  <p className="text-gray-500 dark:text-gray-400 text-sm">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-0.5 mt-1">
+                  <p className="text-gray-500 dark:text-gray-400 text-xs sm:text-sm line-clamp-1">
                     {product.type} • {product.fabric}
                   </p>
-                  <p className="font-semibold text-amber-600">
+                  <p className="font-semibold text-sm sm:text-base text-amber-600">
                     ₹{product.price.toLocaleString()}
                   </p>
                 </div>

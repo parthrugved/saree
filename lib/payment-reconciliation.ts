@@ -135,6 +135,13 @@ export async function reconcileCapturedPayment(
         session ? { session } : undefined
       );
 
+      if (stockUpdate.matchedCount === 0) {
+        console.warn(
+          `Skipping stock restore for deleted product ${item.id} on expired order ${expiredOrder._id}.`
+        );
+        continue;
+      }
+
       if (stockUpdate.modifiedCount !== 1) {
         throw new Error(`Could not restore stock for product ${item.id}.`);
       }

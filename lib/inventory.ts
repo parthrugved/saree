@@ -321,6 +321,14 @@ async function executeReleaseInventory(
       session ? { session } : undefined
     );
 
+    if (stockUpdate.matchedCount === 0) {
+      // Product was deleted after reservation; skip restoring its stock so the reservation still closes cleanly.
+      console.warn(
+        `Skipping stock restore for deleted product ${item.id} on order ${orderId}.`
+      );
+      continue;
+    }
+
     if (stockUpdate.modifiedCount !== 1) {
       throw new Error(`Could not restore stock for product ${item.id}.`);
     }
