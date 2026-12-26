@@ -45,19 +45,19 @@ export default function ContactPage() {
           
           <div className="space-y-8">
             <div className="flex items-start gap-4">
-              <div className="bg-amber-100 dark:bg-amber-900/30 p-3 rounded-full text-amber-600">
-                <MapPin className="h-6 w-6" />
+              <div className=" dark:bg-amber-900/30 p-3 rounded-full text-amber-600">
+                {/* <MapPin className="h-6 w-6" /> */}
               </div>
-              <div>
+              {/* <div>
                 <h3 className="font-semibold text-gray-900 dark:text-white mb-1">Our Location</h3>
                 <p className="text-gray-600 dark:text-gray-400">
                   B-35 Old Munjal Nagar Near <br /> Amar Mahal Signal Chembur<br />
                   Mumbai, Maharashtra 400001
                 </p>
-              </div>
+              </div> */}
             </div>
             
-            <div className="flex items-start gap-4">
+            {/* <div className="flex items-start gap-4">
               <div className="bg-amber-100 dark:bg-amber-900/30 p-3 rounded-full text-amber-600">
                 <Phone className="h-6 w-6" />
               </div>
@@ -66,7 +66,7 @@ export default function ContactPage() {
                 <p className="text-gray-600 dark:text-gray-400">+91 8080674236</p>
                 <p className="text-sm text-gray-500 mt-1">Mon-Sat from 10am to 7pm</p>
               </div>
-            </div>
+            </div> */}
 
             <div className="flex items-start gap-4">
               <div className="bg-amber-100 dark:bg-amber-900/30 p-3 rounded-full text-amber-600">
