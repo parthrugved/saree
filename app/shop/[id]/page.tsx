@@ -200,10 +200,10 @@ export default async function ProductDetailPage({
               <Truck className="h-6 w-6 text-amber-600" />
               <span className="text-sm font-medium">Free Shipping</span>
             </div>
-            <div className="flex flex-col items-center text-center gap-2">
+            {/* <div className="flex flex-col items-center text-center gap-2">
               <RefreshCw className="h-6 w-6 text-amber-600" />
               <span className="text-sm font-medium">Easy Returns</span>
-            </div>
+            </div> */}
           </div>
         </div>
       </div>
