@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Link2, Upload, X, ImageIcon } from "lucide-react";
 import { compressImage } from "@/lib/image";
+import { FabricCombobox } from "@/components/FabricCombobox";
 
 type ImageMode = "url" | "upload";
 
@@ -191,30 +192,33 @@ export default function EditProductForm({
             </div>
 
             {/* Fabric & Type */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label
+                  htmlFor="edit-product-fabric"
+                  className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
                   Fabric
                 </label>
-                <input
-                  type="text"
-                  name="fabric"
-                  required
+                <FabricCombobox
+                  id="edit-product-fabric"
                   defaultValue={initialData.fabric}
-                  placeholder="e.g. Silk, Georgette"
-                  className="w-full px-4 py-2 border rounded-lg bg-transparent dark:border-gray-700 focus:ring-2 focus:ring-amber-500"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <label
+                  htmlFor="edit-product-type"
+                  className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
                   Type
                 </label>
                 <input
+                  id="edit-product-type"
                   type="text"
                   name="type"
                   required
                   defaultValue={initialData.type}
-                  placeholder="e.g. One-Minute, Pleated"
+                  placeholder="e.g. Ready to wear, One-Minute, Pleated"
                   className="w-full px-4 py-2 border rounded-lg bg-transparent dark:border-gray-700 focus:ring-2 focus:ring-amber-500"
                 />
               </div>

@@ -1,5 +1,5 @@
 
-import mongoose, { Schema, Document, Model } from "mongoose";
+import mongoose, { Schema, Document, Model, Types } from "mongoose";
 
 export interface IOrderItem {
   id?: string;
@@ -27,6 +27,7 @@ export type ReservationStatus =
   | "refund_required";
 
 export interface IOrder extends Document {
+  userId?: Types.ObjectId;
   razorpay_order_id?: string;
   razorpay_payment_id?: string;
 
@@ -52,6 +53,13 @@ export interface IOrder extends Document {
 
 const OrderSchema = new Schema(
   {
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      index: true,
+      sparse: true,
+    },
+
     razorpay_order_id: {
       type: String,
       index: true,
@@ -129,6 +137,12 @@ const OrderSchema = new Schema(
 OrderSchema.index({
   reservationStatus: 1,
   expiresAt: 1,
+});
+
+// Supports per-user coupon redemption lookups across past orders.
+OrderSchema.index({
+  couponCode: 1,
+  status: 1,
 });
 
 const Order: Model<IOrder> =

@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
+import Link from "next/link";
 import { useCart } from "@/context/CartContext";
 import { X, Minus, Plus, ShoppingBag, Tag } from "lucide-react";
 import Image from "next/image";
@@ -92,11 +94,17 @@ export function CartDrawer() {
   const discountAmount = orderTotals.discountPaise / 100;
   const finalTotal = orderTotals.totalPaise / 100;
 
+  const { data: session, status: sessionStatus } = useSession();
+
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [step, setStep] = useState<"cart" | "shipping">("cart");
   const [couponInput, setCouponInput] = useState("");
   const [couponError, setCouponError] = useState("");
+  const [couponNeedsAuth, setCouponNeedsAuth] = useState(false);
+  const [isValidatingCoupon, setIsValidatingCoupon] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
+  const [checkoutCouponError, setCheckoutCouponError] = useState(false);
+  const [checkoutNeedsAuth, setCheckoutNeedsAuth] = useState(false);
   const [checkoutSuccess, setCheckoutSuccess] = useState("");
   const [shippingDetails, setShippingDetails] = useState({
     name: "",
@@ -113,40 +121,121 @@ export function CartDrawer() {
     setTimeout(() => {
       setStep("cart");
       setCheckoutError("");
+      setCheckoutCouponError(false);
+      setCheckoutNeedsAuth(false);
       setCheckoutSuccess("");
     }, 300);
   };
 
-  const handleCouponInputChange = (value: string) => {
-    setCouponInput(value);
-    setCouponError("");
+  useEffect(() => {
+    if (!isCartOpen || !couponCode || sessionStatus === "loading") {
+      return;
+    }
 
-    if (!value.trim()) {
+    if (sessionStatus === "unauthenticated") {
       removeCoupon();
       return;
     }
 
-    const matched = getCouponByCode(value);
-    if (matched) {
-      applyCoupon(matched.code);
-    } else {
+    let cancelled = false;
+
+    const verifySavedCoupon = async () => {
+      try {
+        const res = await fetch("/api/coupons/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ couponCode }),
+        });
+
+        if (!res.ok && !cancelled) {
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            requiresAuth?: boolean;
+          };
+          removeCoupon();
+          setCouponError(data.error || "Coupon could not be applied.");
+          setCouponNeedsAuth(Boolean(data.requiresAuth) || res.status === 401);
+        }
+      } catch {
+        // Defer to checkout validation if network check fails transiently.
+      }
+    };
+
+    void verifySavedCoupon();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isCartOpen, couponCode, sessionStatus, removeCoupon]);
+
+  const handleCouponInputChange = (value: string) => {
+    setCouponInput(value);
+    setCouponError("");
+    setCouponNeedsAuth(false);
+
+    if (!value.trim()) {
       removeCoupon();
     }
   };
 
-  const handleApplyCoupon = (e: React.FormEvent) => {
+  const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = couponInput.trim();
     if (!trimmed) {
       removeCoupon();
       setCouponError("Please enter a coupon code.");
+      setCouponNeedsAuth(false);
       return;
     }
-    const applied = applyCoupon(trimmed);
-    if (!applied) {
+
+    const matched = getCouponByCode(trimmed);
+    if (!matched) {
+      removeCoupon();
       setCouponError("Invalid coupon code.");
-    } else {
+      setCouponNeedsAuth(false);
+      return;
+    }
+
+    if (sessionStatus !== "authenticated" || !session?.user) {
+      removeCoupon();
+      setCouponError("Please sign in to apply a coupon code.");
+      setCouponNeedsAuth(true);
+      return;
+    }
+
+    try {
+      setIsValidatingCoupon(true);
       setCouponError("");
+      setCouponNeedsAuth(false);
+
+      const res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ couponCode: matched.code }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        valid?: boolean;
+        couponCode?: string;
+        error?: string;
+        requiresAuth?: boolean;
+      };
+
+      if (!res.ok || !data.valid) {
+        removeCoupon();
+        setCouponError(data.error || "Unable to apply coupon.");
+        setCouponNeedsAuth(Boolean(data.requiresAuth) || res.status === 401);
+        return;
+      }
+
+      applyCoupon(data.couponCode ?? matched.code);
+      setCouponInput(data.couponCode ?? matched.code);
+      setCouponError("");
+      setCouponNeedsAuth(false);
+    } catch {
+      setCouponError("Unable to validate coupon right now. Please try again.");
+    } finally {
+      setIsValidatingCoupon(false);
     }
   };
 
@@ -154,6 +243,10 @@ export function CartDrawer() {
     removeCoupon();
     setCouponInput("");
     setCouponError("");
+    setCouponNeedsAuth(false);
+    setCheckoutError("");
+    setCheckoutCouponError(false);
+    setCheckoutNeedsAuth(false);
   };
 
   const validateForm = (): string | null => {
@@ -179,6 +272,8 @@ export function CartDrawer() {
 
   const handleCheckout = async () => {
     setCheckoutError("");
+    setCheckoutCouponError(false);
+    setCheckoutNeedsAuth(false);
     setCheckoutSuccess("");
 
     const validationError = validateForm();
@@ -218,13 +313,23 @@ export function CartDrawer() {
 
       if (!res.ok) {
         let errorMsg = "Unable to create payment order";
+        let isCouponErr = false;
+        let requiresAuth = false;
         try {
-          const errorData = (await res.json()) as { error?: string };
+          const errorData = (await res.json()) as {
+            error?: string;
+            couponError?: boolean;
+            requiresAuth?: boolean;
+          };
           errorMsg = errorData.error || errorMsg;
+          isCouponErr = Boolean(errorData.couponError);
+          requiresAuth = Boolean(errorData.requiresAuth) || res.status === 401;
         } catch {
           // Use default message if response body is not JSON
         }
         setCheckoutError(errorMsg);
+        setCheckoutCouponError(isCouponErr);
+        setCheckoutNeedsAuth(requiresAuth);
         setIsCheckingOut(false);
         return;
       }
@@ -370,8 +475,30 @@ export function CartDrawer() {
               )}
 
               {checkoutError && (
-                <div className="mb-4 rounded-lg bg-red-50 dark:bg-red-900/20 p-4 text-sm text-red-800 dark:text-red-300">
-                  {checkoutError}
+                <div className="mb-4 rounded-lg bg-red-50 dark:bg-red-900/20 p-4 text-sm text-red-800 dark:text-red-300 space-y-2">
+                  <p>{checkoutError}</p>
+                  {(checkoutCouponError || checkoutNeedsAuth) && (
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      {checkoutNeedsAuth && (
+                        <Link
+                          href="/login"
+                          onClick={handleClose}
+                          className="text-xs font-semibold underline text-amber-700 dark:text-amber-400"
+                        >
+                          Sign in
+                        </Link>
+                      )}
+                      {checkoutCouponError && orderTotals.appliedCoupon && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveCoupon}
+                          className="text-xs font-semibold underline hover:no-underline"
+                        >
+                          Remove coupon ({orderTotals.appliedCoupon})
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -577,14 +704,24 @@ export function CartDrawer() {
                       />
                       <button
                         type="submit"
-                        className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-900 hover:bg-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 text-white transition-colors"
+                        disabled={isValidatingCoupon}
+                        className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-900 hover:bg-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 text-white transition-colors disabled:opacity-50"
                       >
-                        Apply
+                        {isValidatingCoupon ? "Checking..." : "Apply"}
                       </button>
                     </form>
                     {couponError && (
-                      <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
-                        {couponError}
+                      <p className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
+                        <span>{couponError}</span>
+                        {couponNeedsAuth && (
+                          <Link
+                            href="/login"
+                            onClick={handleClose}
+                            className="font-semibold underline text-amber-700 dark:text-amber-400"
+                          >
+                            Sign in
+                          </Link>
+                        )}
                       </p>
                     )}
                     {orderTotals.appliedCoupon && (

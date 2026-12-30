@@ -6,7 +6,14 @@ import Order, {
   IShippingDetails,
   ReservationStatus,
 } from "@/models/Order";
-import { calculateOrderTotals } from "@/lib/coupons";
+import { calculateOrderTotals, type CouponCode } from "@/lib/coupons";
+import {
+  buildCouponIdentity,
+  claimCouponRedemption,
+  releaseCouponRedemption,
+  type CouponIdentityInput,
+} from "@/lib/coupon-redemption";
+import CouponRedemption from "@/models/CouponRedemption";
 import { getProductImageSrc } from "@/lib/image-url";
 
 const RESERVATION_DURATION_MS = 15 * 60 * 1000;
@@ -19,7 +26,9 @@ type RequestedItem = {
 type ReserveInventoryInput = {
   items: RequestedItem[];
   shippingDetails: IShippingDetails;
-  couponCode?: string;
+  couponCode?: CouponCode;
+  userId?: string;
+  accountEmail?: string;
 };
 
 type ReservationResult = {
@@ -77,7 +86,9 @@ export async function supportsMongoTransactions(): Promise<boolean> {
 async function executeReserveInventory(
   quantities: Map<string, number>,
   shippingDetails: IShippingDetails,
-  couponCode: string | undefined,
+  couponCode: CouponCode | undefined,
+  userId: string | undefined,
+  accountEmail: string | undefined,
   session: ClientSession | null
 ): Promise<ReservationResult> {
   const productIds = [...quantities.keys()].map(
@@ -91,33 +102,82 @@ async function executeReserveInventory(
     throw new Error("One or more products are no longer available.");
   }
 
+  const orderId = new Types.ObjectId();
   const orderItems: IOrderItem[] = [];
   const decremented: Array<{ id: Types.ObjectId; quantity: number }> = [];
   let subtotalPaise = 0;
 
+  for (const product of products) {
+    const id = product._id.toString();
+    const quantity = quantities.get(id);
+
+    if (!quantity) {
+      throw new Error("Invalid product quantity.");
+    }
+
+    if (
+      !Number.isFinite(product.price) ||
+      product.price <= 0 ||
+      Math.abs(product.price * 100 - Math.round(product.price * 100)) > 1e-6
+    ) {
+      throw new Error(`Invalid price for ${product.title}.`);
+    }
+
+    if (!Number.isInteger(product.stock) || product.stock < quantity) {
+      throw new Error(`Insufficient stock for ${product.title}.`);
+    }
+
+    const pricePaise = Math.round(product.price * 100);
+    subtotalPaise += pricePaise * quantity;
+
+    orderItems.push({
+      id,
+      title: product.title,
+      price: product.price,
+      image: getProductImageSrc(id, product.images[0] ?? "", {
+        version: product.updatedAt,
+        size: "thumb",
+      }),
+      quantity,
+    });
+  }
+
+  const totals = calculateOrderTotals(subtotalPaise, couponCode);
+  const totalPaise = totals.totalPaise;
+
+  if (!Number.isSafeInteger(totalPaise) || totalPaise <= 0) {
+    throw new Error("Invalid order total.");
+  }
+
+  const reservedAt = new Date();
+  const expiresAt = new Date(reservedAt.getTime() + RESERVATION_DURATION_MS);
+  const userObjectId =
+    userId && Types.ObjectId.isValid(userId)
+      ? new Types.ObjectId(userId)
+      : undefined;
+
+  let attemptedCouponClaim = false;
+
   try {
+    if (totals.appliedCoupon) {
+      attemptedCouponClaim = true;
+      await claimCouponRedemption({
+        couponCode: totals.appliedCoupon,
+        orderId,
+        identity: {
+          userId,
+          accountEmail,
+          shippingEmail: shippingDetails.email,
+          shippingPhone: shippingDetails.phone,
+        },
+        expiresAt,
+        session,
+      });
+    }
+
     for (const product of products) {
       const id = product._id.toString();
-      const quantity = quantities.get(id);
-
-      if (!quantity) {
-        throw new Error("Invalid product quantity.");
-      }
-
-      if (
-        !Number.isFinite(product.price) ||
-        product.price <= 0 ||
-        Math.abs(product.price * 100 - Math.round(product.price * 100)) > 1e-6
-      ) {
-        throw new Error(`Invalid price for ${product.title}.`);
-      }
-
-      if (!Number.isInteger(product.stock) || product.stock < quantity) {
-        throw new Error(`Insufficient stock for ${product.title}.`);
-      }
-
-      const pricePaise = Math.round(product.price * 100);
-      subtotalPaise += pricePaise * quantity;
+      const quantity = quantities.get(id)!;
 
       // Conditional update prevents stock from becoming negative.
       const stockUpdate = await Product.updateOne(
@@ -136,30 +196,11 @@ async function executeReserveInventory(
       }
 
       decremented.push({ id: product._id, quantity });
-
-      orderItems.push({
-        id,
-        title: product.title,
-        price: product.price,
-        image: getProductImageSrc(id, product.images[0] ?? "", {
-          version: product.updatedAt,
-          size: "thumb",
-        }),
-        quantity,
-      });
     }
-
-    const totals = calculateOrderTotals(subtotalPaise, couponCode);
-    const totalPaise = totals.totalPaise;
-
-    if (!Number.isSafeInteger(totalPaise) || totalPaise <= 0) {
-      throw new Error("Invalid order total.");
-    }
-
-    const reservedAt = new Date();
-    const expiresAt = new Date(reservedAt.getTime() + RESERVATION_DURATION_MS);
 
     const order = new Order({
+      _id: orderId,
+      ...(userObjectId ? { userId: userObjectId } : {}),
       amount: totalPaise / 100,
       amountPaise: totalPaise,
       ...(totals.appliedCoupon
@@ -188,8 +229,19 @@ async function executeReserveInventory(
     };
   } catch (error) {
     // When running without a multi-document transaction (standalone local MongoDB),
-    // compensate by restoring any stock decremented earlier in this loop.
-    if (!session && decremented.length > 0) {
+    // compensate by releasing any coupon claim and restoring decremented stock.
+    if (!session) {
+      if (attemptedCouponClaim) {
+        try {
+          await releaseCouponRedemption(orderId, null);
+        } catch (couponRollbackError) {
+          console.error(
+            `CRITICAL: Standalone coupon rollback failed for order ${orderId}:`,
+            couponRollbackError
+          );
+        }
+      }
+
       for (const entry of decremented) {
         try {
           await Product.updateOne(
@@ -251,6 +303,8 @@ export async function reserveInventory(
       quantities,
       input.shippingDetails,
       input.couponCode,
+      input.userId,
+      input.accountEmail,
       null
     );
   }
@@ -266,6 +320,8 @@ export async function reserveInventory(
           quantities,
           input.shippingDetails,
           input.couponCode,
+          input.userId,
+          input.accountEmail,
           session
         );
       });
@@ -275,6 +331,8 @@ export async function reserveInventory(
           quantities,
           input.shippingDetails,
           input.couponCode,
+          input.userId,
+          input.accountEmail,
           null
         );
       } else {
@@ -357,6 +415,8 @@ async function executeReleaseInventory(
     }
   }
 
+  await releaseCouponRedemption(order._id, session);
+
   return true;
 }
 
@@ -432,4 +492,59 @@ export async function cleanupExpiredReservations(limit = 5): Promise<number> {
   }
 
   return releasedCount;
+}
+
+/**
+ * Releases any expired or orphaned reserved coupon claims matching a user's
+ * identity keys so they are not blocked by their own timed-out checkout.
+ */
+export async function cleanupExpiredCouponReservations(
+  couponCode: CouponCode,
+  identity: CouponIdentityInput
+): Promise<void> {
+  await connectToDatabase();
+
+  const { identityKeys } = buildCouponIdentity(identity);
+  if (identityKeys.length === 0) return;
+
+  const claims = await CouponRedemption.find({
+    couponCode,
+    identityKey: { $in: identityKeys },
+    status: "reserved",
+  })
+    .select("orderId")
+    .lean();
+
+  if (claims.length === 0) return;
+
+  const orderIds = [
+    ...new Set(claims.map((c) => c.orderId.toString())),
+  ];
+
+  const now = new Date();
+  for (const orderId of orderIds) {
+    const order = await Order.findById(orderId)
+      .select("status reservationStatus expiresAt stockReleasedAt")
+      .lean();
+
+    if (
+      !order ||
+      order.status === "failed" ||
+      order.reservationStatus === "released" ||
+      order.reservationStatus === "expired" ||
+      order.reservationStatus === "refund_required"
+    ) {
+      await releaseCouponRedemption(orderId, null);
+      continue;
+    }
+
+    if (
+      order.reservationStatus === "reserved" &&
+      order.expiresAt &&
+      order.expiresAt <= now &&
+      !order.stockReleasedAt
+    ) {
+      await releaseInventory(orderId, "expired");
+    }
+  }
 }

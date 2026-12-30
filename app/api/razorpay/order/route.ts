@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
+import { Types } from "mongoose";
+import { getServerSession } from "next-auth";
 import Razorpay from "razorpay";
+import { authOptions } from "@/lib/auth";
 import Order from "@/models/Order";
 import {
   reserveInventory,
   releaseInventory,
   cleanupExpiredReservations,
+  cleanupExpiredCouponReservations,
 } from "@/lib/inventory";
-import { getCouponByCode } from "@/lib/coupons";
+import { getCouponByCode, type CouponCode } from "@/lib/coupons";
+import { CouponAlreadyUsedError } from "@/lib/coupon-redemption";
 import type { IShippingDetails } from "@/models/Order";
 
 type CartInput = {
@@ -178,7 +183,7 @@ export async function POST(req: Request) {
     }
 
     const rawCouponCode = requestBody.couponCode;
-    let appliedCouponCode: string | undefined;
+    let appliedCouponCode: CouponCode | undefined;
 
     if (
       rawCouponCode !== undefined &&
@@ -187,7 +192,7 @@ export async function POST(req: Request) {
     ) {
       if (typeof rawCouponCode !== "string" || rawCouponCode.length > 50) {
         return NextResponse.json(
-          { error: "Invalid coupon code." },
+          { error: "Invalid coupon code.", couponError: true },
           { status: 400 }
         );
       }
@@ -195,16 +200,45 @@ export async function POST(req: Request) {
       const coupon = getCouponByCode(rawCouponCode);
       if (!coupon) {
         return NextResponse.json(
-          { error: "Invalid coupon code." },
+          { error: "Invalid coupon code.", couponError: true },
           { status: 400 }
         );
       }
       appliedCouponCode = coupon.code;
     }
 
+    const session = await getServerSession(authOptions);
+    const sessionUserId =
+      session?.user?.id && Types.ObjectId.isValid(session.user.id)
+        ? session.user.id
+        : undefined;
+    const sessionUserEmail =
+      typeof session?.user?.email === "string"
+        ? session.user.email.trim().toLowerCase()
+        : undefined;
+
+    if (appliedCouponCode && !sessionUserId) {
+      return NextResponse.json(
+        {
+          error: "Please sign in to apply or use a coupon code.",
+          couponError: true,
+          requiresAuth: true,
+        },
+        { status: 401 }
+      );
+    }
+
     // Reclaim a small batch of expired reservations before reserving stock.
     try {
       await cleanupExpiredReservations(5);
+      if (appliedCouponCode && sessionUserId) {
+        await cleanupExpiredCouponReservations(appliedCouponCode, {
+          userId: sessionUserId,
+          accountEmail: sessionUserEmail,
+          shippingEmail: shippingDetails.email,
+          shippingPhone: shippingDetails.phone,
+        });
+      }
     } catch (cleanupError) {
       console.error("Opportunistic reservation cleanup failed:", cleanupError);
     }
@@ -214,6 +248,8 @@ export async function POST(req: Request) {
       items,
       shippingDetails,
       couponCode: appliedCouponCode,
+      userId: sessionUserId,
+      accountEmail: sessionUserEmail,
     });
 
     reservationId = reservation.orderId;
@@ -284,6 +320,13 @@ export async function POST(req: Request) {
           releaseError
         );
       }
+    }
+
+    if (error instanceof CouponAlreadyUsedError) {
+      return NextResponse.json(
+        { error: error.message, couponError: true },
+        { status: error.statusCode }
+      );
     }
 
     const message = error instanceof Error ? error.message : "";

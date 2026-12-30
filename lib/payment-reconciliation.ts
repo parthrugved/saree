@@ -1,6 +1,10 @@
 import mongoose, { ClientSession } from "mongoose";
 import Order from "@/models/Order";
 import Product from "@/models/Product";
+import {
+  confirmCouponRedemption,
+  releaseCouponRedemption,
+} from "@/lib/coupon-redemption";
 
 export type VerificationOutcome =
   | "paid"
@@ -80,6 +84,10 @@ export async function reconcileCapturedPayment(
         : { returnDocument: "after" }
     );
 
+    if (updated && updated.couponCode) {
+      await confirmCouponRedemption(updated._id, session);
+    }
+
     return updated ? "paid" : "conflict";
   }
 
@@ -147,6 +155,8 @@ export async function reconcileCapturedPayment(
       }
     }
 
+    await releaseCouponRedemption(expiredOrder._id, session);
+
     return "refund_required";
   }
 
@@ -174,6 +184,10 @@ export async function reconcileCapturedPayment(
         ? { returnDocument: "after", session }
         : { returnDocument: "after" }
     );
+
+    if (updated) {
+      await releaseCouponRedemption(updated._id, session);
+    }
 
     return updated ? "refund_required" : "conflict";
   }
