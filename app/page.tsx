@@ -96,11 +96,11 @@ export default function Home() {
                     </span>
                   </div>
                   <Image
-                    src={`/products/linen%20cotton/linen${i}.webp`}
-                    alt="Linen Classic Ready-to-Wear Saree"
+                    src={`/products/featured/featured${i}.webp`}
+                    alt="Featured Ready-to-Wear Saree"
                     fill
                     sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                    className="object-cover group-hover:scale-105 transition-transform duration-700"
+                    className="object-cover object-top group-hover:scale-105 transition-transform duration-700"
                   />
                 </div>
                 <div>
