@@ -104,9 +104,9 @@ export default function Home() {
                   />
                 </div>
                 <div>
-                  <h3 className="font-medium text-lg text-gray-900 dark:text-white">Linen Classic</h3>
+                  {/* <h3 className="font-medium text-lg text-gray-900 dark:text-white"> Cotton Silk</h3> */}
                   <p className="text-gray-500 dark:text-gray-400 text-sm mb-2">One-Minute Pre-Stitched</p>
-                  <p className="font-semibold text-amber-600">₹1,499</p>
+                  {/* <p className="font-semibold text-amber-600">₹1,499</p> */}
                 </div>
               </Link>
             ))}
