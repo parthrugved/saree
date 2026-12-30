@@ -86,13 +86,14 @@ export default function ContactPage() {
       text: "Best product...Extremly happy with the quality and excellent stiching,on time delivery good packaging,Too good saree,very easy to wear 👌 Thank you so much...",
       img: "https://dummyimage.com/109x109",
     },
-    // {
-    //   name: "Taranga Joshi",
-    //   role: "Our Happy Customer",
-    //   stars: "⭐⭐⭐⭐⭐",
-    //   text: "Nice collection",
-    //   img: "https://dummyimage.com/109x109",
-    // },
+    {
+      name: "Geeta Marathe",
+      role: "Our Happy Customer",
+      stars: "⭐⭐⭐⭐⭐",
+      text: "Highly recommended. Excellent workmanship Innovative idea. All the best for your way ahead",
+      img: "https://dummyimage.com/109x109",
+    },
+    
   ];
 
 
