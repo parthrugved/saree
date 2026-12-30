@@ -4,13 +4,12 @@ import { useState, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Filter, X, ChevronDown, AlertTriangle } from "lucide-react";
-import { getSafeImageSrc } from "@/lib/image-url";
 
 interface Product {
   _id: string;
   title: string;
   price: number;
-  images?: string[];
+  imageSrc: string;
   fabric: string;
   type: string;
   stock?: number;
@@ -297,7 +296,7 @@ export function ShopProductGrid({
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6 lg:gap-8">
-          {filteredAndSorted.map((product) => (
+          {filteredAndSorted.map((product, index) => (
             <Link
               href={`/shop/${product._id}`}
               key={product._id}
@@ -310,11 +309,13 @@ export function ShopProductGrid({
                   </span>
                 )}
                 <Image
-                  src={getSafeImageSrc(product.images?.[0], product._id)}
+                  src={product.imageSrc}
                   alt={product.title}
                   fill
                   sizes="(max-width: 1024px) 50vw, 25vw"
                   className="object-cover group-hover:scale-105 transition-transform duration-700"
+                  unoptimized={product.imageSrc.startsWith("/api/products/")}
+                  preload={index < 4}
                 />
               </div>
               <div>

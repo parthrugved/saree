@@ -6,6 +6,8 @@ import { revalidatePath } from "next/cache";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import mongoose from "mongoose";
+import { convertDataUrlToWebp } from "@/lib/image-server";
+import { isSelfImageApiUrl } from "@/lib/image-url";
 
 async function isAdmin() {
   const session = await getServerSession(authOptions);
@@ -45,7 +47,7 @@ function normalizeProductImageUrl(raw: string): { valid: boolean; value: string 
     return { valid: true, value: "" };
   }
 
-  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) {
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|bmp|avif);base64,/i.test(trimmed)) {
     return { valid: true, value: trimmed };
   }
 
@@ -65,12 +67,38 @@ function normalizeProductImageUrl(raw: string): { valid: boolean; value: string 
     return { valid: false, value: "" };
   }
 
+  if (isSelfImageApiUrl(trimmed)) {
+    return { valid: true, value: "" };
+  }
+
   let localPath = trimmed.replace(/^\/public/, "");
   if (!localPath.startsWith("/")) {
     localPath = `/${localPath}`;
   }
   localPath = localPath.replace(/ /g, "%20");
   return { valid: true, value: localPath };
+}
+
+async function resolveStoredImageUrl(raw: string): Promise<{ valid: boolean; value: string; error?: string }> {
+  const normalized = normalizeProductImageUrl(raw);
+  if (!normalized.valid) {
+    return { valid: false, value: "", error: "Invalid product image URL" };
+  }
+
+  if (normalized.value.startsWith("data:image/")) {
+    try {
+      const webpDataUrl = await convertDataUrlToWebp(normalized.value);
+      return { valid: true, value: webpDataUrl };
+    } catch (error) {
+      return {
+        valid: false,
+        value: "",
+        error: error instanceof Error ? error.message : "Failed to convert image to WebP",
+      };
+    }
+  }
+
+  return { valid: true, value: normalized.value };
 }
 
 export async function createProduct(formData: FormData) {
@@ -111,11 +139,11 @@ export async function createProduct(formData: FormData) {
       return { error: "Invalid stock quantity" };
     }
 
-    const normalizedImg = normalizeProductImageUrl(
+    const normalizedImg = await resolveStoredImageUrl(
       typeof imageUrl === "string" ? imageUrl : ""
     );
     if (!normalizedImg.valid) {
-      return { error: "Invalid product image URL" };
+      return { error: normalizedImg.error || "Invalid product image URL" };
     }
 
     await connectToDatabase();
@@ -192,11 +220,11 @@ export async function updateProduct(
       return { error: "Invalid stock quantity" };
     }
 
-    const normalizedImg = normalizeProductImageUrl(
+    const normalizedImg = await resolveStoredImageUrl(
       typeof imageUrl === "string" ? imageUrl : ""
     );
     if (!normalizedImg.valid) {
-      return { error: "Invalid product image URL" };
+      return { error: normalizedImg.error || "Invalid product image URL" };
     }
 
     await connectToDatabase();

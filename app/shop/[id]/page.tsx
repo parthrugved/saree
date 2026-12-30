@@ -7,7 +7,10 @@ import Product from "@/models/Product";
 import { cleanupExpiredReservations } from "@/lib/inventory";
 import { AddToCartButton } from "@/components/AddToCartButton";
 import { ShieldCheck, Truck, RefreshCw, AlertTriangle } from "lucide-react";
-import { getSafeImageSrc } from "@/lib/image-url";
+import {
+  getProductImageSrc,
+  PRODUCT_DATA_IMAGE_MARKER,
+} from "@/lib/image-url";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +24,7 @@ interface ProductDetail {
   fabric: string;
   type: string;
   stock?: number;
+  updatedAt?: string;
 }
 
 async function getProduct(id: string): Promise<{
@@ -34,12 +38,62 @@ async function getProduct(id: string): Promise<{
   try {
     await connectToDatabase();
     await cleanupExpiredReservations(5);
-    const product = await Product.findById(id).lean();
+    const [product] = await Product.aggregate([
+      { $match: { _id: new mongoose.Types.ObjectId(id) } },
+      {
+        $project: {
+          title: 1,
+          description: 1,
+          price: 1,
+          fabric: 1,
+          type: 1,
+          stock: 1,
+          updatedAt: 1,
+          firstImage: {
+            $let: {
+              vars: { img: { $arrayElemAt: ["$images", 0] } },
+              in: {
+                $cond: [
+                  {
+                    $eq: [
+                      { $substrCP: [{ $ifNull: ["$$img", ""] }, 0, 11] },
+                      "data:image/",
+                    ],
+                  },
+                  PRODUCT_DATA_IMAGE_MARKER,
+                  "$$img",
+                ],
+              },
+            },
+          },
+        },
+      },
+    ]);
     if (!product) {
       return { product: null, dbUnavailable: false };
     }
+    const imageSrc = getProductImageSrc(id, product.firstImage, {
+      version: product.updatedAt,
+      size: "full",
+    });
+    const cartImageSrc = getProductImageSrc(id, product.firstImage, {
+      version: product.updatedAt,
+      size: "thumb",
+    });
     return {
-      product: JSON.parse(JSON.stringify(product)) as ProductDetail,
+      product: {
+        _id: String(product._id),
+        title: product.title,
+        description: product.description,
+        price: product.price,
+        images: [cartImageSrc, imageSrc],
+        fabric: product.fabric,
+        type: product.type,
+        stock: typeof product.stock === "number" ? product.stock : undefined,
+        updatedAt: product.updatedAt
+          ? new Date(product.updatedAt).toISOString()
+          : undefined,
+      },
       dbUnavailable: false,
     };
   } catch (error) {
@@ -83,6 +137,7 @@ export default async function ProductDetailPage({
   }
 
   const isOutOfStock = typeof product.stock === "number" && product.stock <= 0;
+  const heroImageSrc = product.images[1] || product.images[0];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -90,11 +145,12 @@ export default async function ProductDetailPage({
         {/* Images */}
         <div className="relative h-[600px] w-full rounded-2xl overflow-hidden bg-gray-100 dark:bg-gray-900">
           <Image
-            src={getSafeImageSrc(product.images?.[0], id)}
+            src={heroImageSrc}
             alt={product.title}
             fill
             sizes="(max-width: 768px) 100vw, 50vw"
             className="object-cover"
+            unoptimized={heroImageSrc.startsWith("/api/products/")}
             preload
           />
         </div>

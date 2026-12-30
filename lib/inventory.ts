@@ -7,6 +7,7 @@ import Order, {
   ReservationStatus,
 } from "@/models/Order";
 import { calculateOrderTotals } from "@/lib/coupons";
+import { getProductImageSrc } from "@/lib/image-url";
 
 const RESERVATION_DURATION_MS = 15 * 60 * 1000;
 
@@ -140,7 +141,10 @@ async function executeReserveInventory(
         id,
         title: product.title,
         price: product.price,
-        image: product.images[0] ?? "",
+        image: getProductImageSrc(id, product.images[0] ?? "", {
+          version: product.updatedAt,
+          size: "thumb",
+        }),
         quantity,
       });
     }

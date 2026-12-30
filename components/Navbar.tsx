@@ -31,7 +31,7 @@ export function Navbar() {
           <Link href="/" className="text-2xl font-serif font-bold tracking-tight text-amber-700 dark:text-amber-500">
             <div className="flex gap-2 items-center justify-center">
               <Image
-                src="/logo.png"
+                src="/logo.webp"
                 alt="SareeKraft Logo"
                 width={64}
                 height={64}

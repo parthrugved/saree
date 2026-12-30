@@ -96,7 +96,7 @@ export default function Home() {
                     </span>
                   </div>
                   <Image
-                    src={`/products/linen%20cotton/linen${i}.png`}
+                    src={`/products/linen%20cotton/linen${i}.webp`}
                     alt="Linen Classic Ready-to-Wear Saree"
                     fill
                     sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"

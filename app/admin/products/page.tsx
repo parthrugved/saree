@@ -7,7 +7,10 @@ import { ProductActions } from "@/components/ProductActions";
 import { Types } from "mongoose";
 import { requireAdmin } from "@/lib/admin-auth";
 import { AdminDbErrorBanner } from "@/components/AdminDbErrorBanner";
-import { getSafeImageSrc } from "@/lib/image-url";
+import {
+  getProductImageSrc,
+  PRODUCT_DATA_IMAGE_MARKER,
+} from "@/lib/image-url";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +20,8 @@ interface AdminProductItem {
   type: string;
   price: number;
   stock: number;
-  images?: string[];
+  firstImage?: string | null;
+  updatedAt?: Date | string;
 }
 
 export default async function AdminProducts() {
@@ -28,7 +32,35 @@ export default async function AdminProducts() {
 
   try {
     await connectToDatabase();
-    products = (await Product.find({}).sort({ createdAt: -1 }).lean()) as AdminProductItem[];
+    products = (await Product.aggregate([
+      { $sort: { createdAt: -1 } },
+      {
+        $project: {
+          title: 1,
+          type: 1,
+          price: 1,
+          stock: 1,
+          updatedAt: 1,
+          firstImage: {
+            $let: {
+              vars: { img: { $arrayElemAt: ["$images", 0] } },
+              in: {
+                $cond: [
+                  {
+                    $eq: [
+                      { $substrCP: [{ $ifNull: ["$$img", ""] }, 0, 11] },
+                      "data:image/",
+                    ],
+                  },
+                  PRODUCT_DATA_IMAGE_MARKER,
+                  "$$img",
+                ],
+              },
+            },
+          },
+        },
+      },
+    ])) as AdminProductItem[];
   } catch (error) {
     console.error("Failed to fetch admin products:", error);
     dbUnavailable = true;
@@ -72,18 +104,25 @@ export default async function AdminProducts() {
               ) : (
                 products.map((product: AdminProductItem) => {
                   const id = product._id.toString();
+                  const thumbSrc = product.firstImage
+                    ? getProductImageSrc(id, product.firstImage, {
+                        version: product.updatedAt,
+                        size: "thumb",
+                      })
+                    : "";
                   return (
                     <tr key={id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-4">
                           <div className="h-12 w-12 relative rounded bg-gray-100 dark:bg-gray-800 overflow-hidden flex-shrink-0">
-                            {product.images?.[0] ? (
+                            {thumbSrc ? (
                               <Image
-                                src={getSafeImageSrc(product.images[0], id)}
+                                src={thumbSrc}
                                 alt={product.title}
                                 fill
                                 sizes="48px"
                                 className="object-cover"
+                                unoptimized={thumbSrc.startsWith("/api/products/")}
                               />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center text-gray-400 text-xs">

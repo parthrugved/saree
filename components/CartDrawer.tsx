@@ -402,6 +402,7 @@ export function CartDrawer() {
                             fill
                             sizes="80px"
                             className="object-cover"
+                            unoptimized={item.image.startsWith("/api/products/")}
                           />
                         </div>
                         <div className="flex flex-col flex-1 justify-between">

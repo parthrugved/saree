@@ -17,6 +17,8 @@ interface InitialData {
   fabric: string;
   type: string;
   imageUrl: string;
+  currentImagePreview?: string;
+  hasExistingUpload?: boolean;
 }
 
 export default function EditProductForm({
@@ -30,13 +32,18 @@ export default function EditProductForm({
   const [status, setStatus] = useState<"idle" | "submitting" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
-  // Determine starting mode based on whether existing image is a data URL or a web URL
-  const isInitialUpload = initialData.imageUrl.startsWith("data:");
+  // Determine starting mode based on whether existing image is an uploaded image or a web URL
+  const isInitialUpload =
+    Boolean(initialData.hasExistingUpload) ||
+    initialData.imageUrl.startsWith("data:");
   const [imageMode, setImageMode] = useState<ImageMode>(isInitialUpload ? "upload" : "url");
 
   const [imageUrl, setImageUrl] = useState(isInitialUpload ? "" : initialData.imageUrl);
   const [uploadedDataUrl, setUploadedDataUrl] = useState<string | null>(
-    isInitialUpload ? initialData.imageUrl : null
+    initialData.imageUrl.startsWith("data:") ? initialData.imageUrl : null
+  );
+  const [showExistingPreview, setShowExistingPreview] = useState<boolean>(
+    Boolean(initialData.hasExistingUpload && initialData.currentImagePreview)
   );
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(
     isInitialUpload ? "Current image" : null
@@ -56,6 +63,7 @@ export default function EditProductForm({
     try {
       const compressedDataUrl = await compressImage(file);
       setUploadedDataUrl(compressedDataUrl);
+      setShowExistingPreview(false);
     } catch {
       setErrorMessage("Failed to process image file.");
       setStatus("error");
@@ -70,11 +78,16 @@ export default function EditProductForm({
 
   const clearUpload = () => {
     setUploadedDataUrl(null);
+    setShowExistingPreview(false);
     setUploadedFileName(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const previewSrc = imageMode === "url" ? imageUrl : (uploadedDataUrl ?? "");
+  const uploadPreviewSrc =
+    uploadedDataUrl ??
+    (showExistingPreview ? initialData.currentImagePreview ?? null : null);
+
+  const previewSrc = imageMode === "url" ? imageUrl : (uploadPreviewSrc ?? "");
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -255,7 +268,7 @@ export default function EditProductForm({
               {/* File Upload */}
               {imageMode === "upload" && (
                 <div>
-                  {!uploadedDataUrl ? (
+                  {!uploadPreviewSrc ? (
                     <div
                       onClick={() => fileInputRef.current?.click()}
                       onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
@@ -275,7 +288,7 @@ export default function EditProductForm({
                           Click to browse or drag &amp; drop
                         </p>
                         <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
-                          Supports JPG, PNG, WEBP, GIF — from any device
+                          Supports JPG, PNG, WEBP, GIF — automatically converted to WebP
                         </p>
                       </div>
                       <input
@@ -290,7 +303,7 @@ export default function EditProductForm({
                     <div className="relative rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={uploadedDataUrl}
+                        src={uploadPreviewSrc}
                         alt="Uploaded preview"
                         className="w-full h-48 object-cover"
                       />
@@ -332,7 +345,7 @@ export default function EditProductForm({
                   Leave empty to keep the existing image.
                 </p>
               )}
-              {imageMode === "upload" && !uploadedDataUrl && initialData.imageUrl && (
+              {imageMode === "upload" && !uploadedDataUrl && (initialData.imageUrl || initialData.hasExistingUpload) && (
                 <p className="mt-2 text-xs text-gray-500 dark:text-gray-500">
                   No new image selected — existing image will be kept.
                 </p>

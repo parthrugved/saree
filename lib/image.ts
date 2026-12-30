@@ -1,12 +1,13 @@
 /**
- * Compresses an image file client-side using HTML5 Canvas
- * to ensure data URL sizes remain reasonable for Server Actions.
+ * Compresses and converts an image file client-side to WebP using HTML5 Canvas
+ * so uploads stay small and pages load quickly. Falls back to JPEG only if the
+ * browser cannot encode WebP (the server still converts it to WebP).
  */
 export function compressImage(
   file: File,
-  maxWidth = 1600,
-  maxHeight = 1600,
-  quality = 0.85
+  maxWidth = 1200,
+  maxHeight = 1200,
+  quality = 0.8
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -37,9 +38,15 @@ export function compressImage(
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        // Convert to JPEG base64 string compressed with specified quality
-        const compressedDataUrl = canvas.toDataURL("image/jpeg", quality);
-        resolve(compressedDataUrl);
+
+        const webpDataUrl = canvas.toDataURL("image/webp", quality);
+        if (webpDataUrl.startsWith("data:image/webp")) {
+          resolve(webpDataUrl);
+          return;
+        }
+
+        // Fallback for browsers that do not support canvas WebP encoding
+        resolve(canvas.toDataURL("image/jpeg", quality));
       };
       img.src = e.target?.result as string;
     };

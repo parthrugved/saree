@@ -233,7 +233,7 @@ export default function AddProductPage() {
                           Click to browse or drag &amp; drop
                         </p>
                         <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">
-                          Supports JPG, PNG, WEBP, GIF — from any device
+                          Supports JPG, PNG, WEBP, GIF — automatically converted to WebP
                         </p>
                       </div>
                       <input

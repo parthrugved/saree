@@ -206,6 +206,7 @@ export default async function AdminOrderDetailPage({
                         fill
                         sizes="64px"
                         className="object-cover"
+                        unoptimized={item.image.startsWith("/api/products/")}
                       />
                     )}
                   </div>
