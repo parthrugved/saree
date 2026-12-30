@@ -6,9 +6,9 @@ import Order, {
   IShippingDetails,
   ReservationStatus,
 } from "@/models/Order";
+import { calculateOrderTotals } from "@/lib/coupons";
 
 const RESERVATION_DURATION_MS = 15 * 60 * 1000;
-const GST_RATE = 0.05;
 
 type RequestedItem = {
   id: string;
@@ -18,11 +18,14 @@ type RequestedItem = {
 type ReserveInventoryInput = {
   items: RequestedItem[];
   shippingDetails: IShippingDetails;
+  couponCode?: string;
 };
 
 type ReservationResult = {
   orderId: string;
   amountPaise: number;
+  discountPaise: number;
+  couponCode: string | null;
   expiresAt: Date;
   items: IOrderItem[];
 };
@@ -73,6 +76,7 @@ export async function supportsMongoTransactions(): Promise<boolean> {
 async function executeReserveInventory(
   quantities: Map<string, number>,
   shippingDetails: IShippingDetails,
+  couponCode: string | undefined,
   session: ClientSession | null
 ): Promise<ReservationResult> {
   const productIds = [...quantities.keys()].map(
@@ -141,8 +145,8 @@ async function executeReserveInventory(
       });
     }
 
-    const gstPaise = Math.round(subtotalPaise * GST_RATE);
-    const totalPaise = subtotalPaise + gstPaise;
+    const totals = calculateOrderTotals(subtotalPaise, couponCode);
+    const totalPaise = totals.totalPaise;
 
     if (!Number.isSafeInteger(totalPaise) || totalPaise <= 0) {
       throw new Error("Invalid order total.");
@@ -154,6 +158,12 @@ async function executeReserveInventory(
     const order = new Order({
       amount: totalPaise / 100,
       amountPaise: totalPaise,
+      ...(totals.appliedCoupon
+        ? {
+            couponCode: totals.appliedCoupon,
+            discountAmount: totals.discountPaise / 100,
+          }
+        : {}),
       items: orderItems,
       shippingDetails,
       status: "created",
@@ -167,6 +177,8 @@ async function executeReserveInventory(
     return {
       orderId: order._id.toString(),
       amountPaise: totalPaise,
+      discountPaise: totals.discountPaise,
+      couponCode: totals.appliedCoupon,
       expiresAt,
       items: orderItems,
     };
@@ -231,7 +243,12 @@ export async function reserveInventory(
   await connectToDatabase();
 
   if (!(await supportsMongoTransactions())) {
-    return executeReserveInventory(quantities, input.shippingDetails, null);
+    return executeReserveInventory(
+      quantities,
+      input.shippingDetails,
+      input.couponCode,
+      null
+    );
   }
 
   const session = await mongoose.startSession();
@@ -244,6 +261,7 @@ export async function reserveInventory(
         result = await executeReserveInventory(
           quantities,
           input.shippingDetails,
+          input.couponCode,
           session
         );
       });
@@ -252,6 +270,7 @@ export async function reserveInventory(
         result = await executeReserveInventory(
           quantities,
           input.shippingDetails,
+          input.couponCode,
           null
         );
       } else {

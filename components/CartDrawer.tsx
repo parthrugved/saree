@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { useCart } from "@/context/CartContext";
-import { X, Minus, Plus, ShoppingBag } from "lucide-react";
+import { X, Minus, Plus, ShoppingBag, Tag } from "lucide-react";
 import Image from "next/image";
 import Script from "next/script";
 import { getSafeImageSrc } from "@/lib/image-url";
+import { calculateOrderTotals, getCouponByCode } from "@/lib/coupons";
 
 interface RazorpayPaymentResponse {
   razorpay_payment_id: string;
@@ -78,12 +79,23 @@ export function CartDrawer() {
     removeFromCart,
     cartTotal,
     clearCart,
+    couponCode,
+    applyCoupon,
+    removeCoupon,
   } = useCart();
-  const taxAmount = Math.round(cartTotal * 0.05 * 100) / 100; // 5% GST
-  const finalTotal = cartTotal + taxAmount;
+
+  const orderTotals = calculateOrderTotals(
+    Math.round(cartTotal * 100),
+    couponCode
+  );
+  const taxAmount = orderTotals.gstPaise / 100;
+  const discountAmount = orderTotals.discountPaise / 100;
+  const finalTotal = orderTotals.totalPaise / 100;
 
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [step, setStep] = useState<"cart" | "shipping">("cart");
+  const [couponInput, setCouponInput] = useState("");
+  const [couponError, setCouponError] = useState("");
   const [checkoutError, setCheckoutError] = useState("");
   const [checkoutSuccess, setCheckoutSuccess] = useState("");
   const [shippingDetails, setShippingDetails] = useState({
@@ -103,6 +115,45 @@ export function CartDrawer() {
       setCheckoutError("");
       setCheckoutSuccess("");
     }, 300);
+  };
+
+  const handleCouponInputChange = (value: string) => {
+    setCouponInput(value);
+    setCouponError("");
+
+    if (!value.trim()) {
+      removeCoupon();
+      return;
+    }
+
+    const matched = getCouponByCode(value);
+    if (matched) {
+      applyCoupon(matched.code);
+    } else {
+      removeCoupon();
+    }
+  };
+
+  const handleApplyCoupon = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = couponInput.trim();
+    if (!trimmed) {
+      removeCoupon();
+      setCouponError("Please enter a coupon code.");
+      return;
+    }
+    const applied = applyCoupon(trimmed);
+    if (!applied) {
+      setCouponError("Invalid coupon code.");
+    } else {
+      setCouponError("");
+    }
+  };
+
+  const handleRemoveCoupon = () => {
+    removeCoupon();
+    setCouponInput("");
+    setCouponError("");
   };
 
   const validateForm = (): string | null => {
@@ -159,6 +210,9 @@ export function CartDrawer() {
           amount: finalTotal,
           cart,
           shippingDetails,
+          ...(orderTotals.appliedCoupon
+            ? { couponCode: orderTotals.appliedCoupon }
+            : {}),
         }),
       });
 
@@ -217,6 +271,8 @@ export function CartDrawer() {
 
             if (verifyRes.ok) {
               clearCart();
+              setCouponInput("");
+              setCouponError("");
               setCheckoutSuccess(
                 "Payment successful! Thank you for shopping with Sareekraft."
               );
@@ -507,6 +563,48 @@ export function CartDrawer() {
 
             {cart.length > 0 && (
               <div className="border-t border-gray-100 dark:border-gray-800 p-6 bg-gray-50 dark:bg-gray-950">
+                {step === "cart" && (
+                  <div className="mb-4 pb-4 border-b border-gray-200 dark:border-gray-800">
+                    <form onSubmit={handleApplyCoupon} className="flex gap-2">
+                      <input
+                        type="text"
+                        aria-label="Coupon code"
+                        placeholder="Enter coupon code"
+                        value={couponInput}
+                        onChange={(e) => handleCouponInputChange(e.target.value)}
+                        className="flex-1 px-3 py-2 text-sm uppercase border border-gray-200 dark:border-gray-700 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-white placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-amber-600/40"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-900 hover:bg-gray-800 dark:bg-gray-800 dark:hover:bg-gray-700 text-white transition-colors"
+                      >
+                        Apply
+                      </button>
+                    </form>
+                    {couponError && (
+                      <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
+                        {couponError}
+                      </p>
+                    )}
+                    {orderTotals.appliedCoupon && (
+                      <div className="mt-2 flex items-center justify-between text-xs text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-900/20 px-3 py-1.5 rounded-md">
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <Tag className="h-3.5 w-3.5" />
+                          {orderTotals.appliedCoupon} applied (-₹
+                          {discountAmount.toLocaleString()})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRemoveCoupon}
+                          className="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 font-medium"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex justify-between text-base font-medium mb-2">
                   <span>Subtotal</span>
                   <span>₹{cartTotal.toLocaleString()}</span>
@@ -515,6 +613,12 @@ export function CartDrawer() {
                   <span>Tax (5% GST)</span>
                   <span>₹{taxAmount.toLocaleString()}</span>
                 </div>
+                {discountAmount > 0 && (
+                  <div className="flex justify-between text-base font-medium text-green-600 dark:text-green-400 mb-2">
+                    <span>Coupon Discount ({orderTotals.appliedCoupon})</span>
+                    <span>-₹{discountAmount.toLocaleString()}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-lg font-bold mb-6 border-t border-gray-200 dark:border-gray-700 pt-4 mt-2">
                   <span>Total</span>
                   <span>₹{finalTotal.toLocaleString()}</span>
@@ -526,6 +630,10 @@ export function CartDrawer() {
                     onClick={() => {
                       setCheckoutError("");
                       setCheckoutSuccess("");
+                      setCouponError("");
+                      if (!orderTotals.appliedCoupon) {
+                        setCouponInput("");
+                      }
                       setStep("shipping");
                     }}
                     className="w-full bg-amber-600 hover:bg-amber-700 text-white py-4 rounded-full font-medium transition-colors shadow-md shadow-amber-600/20"

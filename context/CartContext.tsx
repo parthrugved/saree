@@ -7,6 +7,7 @@ import React, {
   useEffect,
   startTransition,
 } from "react";
+import { getCouponByCode, type CouponCode } from "@/lib/coupons";
 
 export type CartItem = {
   id: string;
@@ -25,6 +26,9 @@ type CartContextType = {
   isCartOpen: boolean;
   setIsCartOpen: (isOpen: boolean) => void;
   cartTotal: number;
+  couponCode: CouponCode | null;
+  applyCoupon: (code: string) => boolean;
+  removeCoupon: () => void;
 };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -51,6 +55,7 @@ function isValidCartItem(value: unknown): value is CartItem {
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [couponCode, setCouponCode] = useState<CouponCode | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -58,6 +63,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       const savedCart = localStorage.getItem("sareekraft_cart");
+      const savedCoupon = localStorage.getItem("sareekraft_coupon");
+      const validCoupon = getCouponByCode(savedCoupon);
 
       if (savedCart) {
         const parsed: unknown = JSON.parse(savedCart);
@@ -66,8 +73,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           const validItems = parsed.filter(isValidCartItem);
           startTransition(() => {
             setCart(validItems);
+            if (validCoupon) {
+              setCouponCode(validCoupon.code);
+            }
           });
         }
+      } else if (validCoupon) {
+        startTransition(() => {
+          setCouponCode(validCoupon.code);
+        });
       }
     } catch (error) {
       console.error("Failed to restore cart:", error);
@@ -84,10 +98,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     try {
       localStorage.setItem("sareekraft_cart", JSON.stringify(cart));
+      if (couponCode) {
+        localStorage.setItem("sareekraft_coupon", couponCode);
+      } else {
+        localStorage.removeItem("sareekraft_coupon");
+      }
     } catch (error) {
       console.error("Failed to save cart:", error);
     }
-  }, [cart, isHydrated]);
+  }, [cart, couponCode, isHydrated]);
 
   const addToCart = (item: CartItem) => {
     if (!isValidCartItem(item)) return;
@@ -121,7 +140,21 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const clearCart = () => setCart([]);
+  const clearCart = () => {
+    setCart([]);
+    setCouponCode(null);
+  };
+
+  const applyCoupon = (code: string): boolean => {
+    const matched = getCouponByCode(code);
+    if (!matched) {
+      return false;
+    }
+    setCouponCode(matched.code);
+    return true;
+  };
+
+  const removeCoupon = () => setCouponCode(null);
 
   const cartTotal = cart.reduce(
     (total, item) => total + item.price * item.quantity,
@@ -139,6 +172,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         isCartOpen,
         setIsCartOpen,
         cartTotal,
+        couponCode,
+        applyCoupon,
+        removeCoupon,
       }}
     >
       {children}

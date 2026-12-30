@@ -32,6 +32,8 @@ export interface IOrder extends Document {
 
   amount: number;
   amountPaise?: number;
+  couponCode?: string;
+  discountAmount?: number;
 
   items: IOrderItem[];
   shippingDetails: IShippingDetails;
@@ -66,6 +68,15 @@ const OrderSchema = new Schema(
     },
 
     amountPaise: {
+      type: Number,
+      min: 0,
+    },
+
+    couponCode: {
+      type: String,
+    },
+
+    discountAmount: {
       type: Number,
       min: 0,
     },

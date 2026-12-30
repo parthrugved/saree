@@ -7,6 +7,7 @@ import {
   releaseInventory,
   cleanupExpiredReservations,
 } from "@/lib/inventory";
+import { getCouponByCode } from "@/lib/coupons";
 import type { IShippingDetails } from "@/models/Order";
 
 type CartInput = {
@@ -176,6 +177,31 @@ export async function POST(req: Request) {
       );
     }
 
+    const rawCouponCode = requestBody.couponCode;
+    let appliedCouponCode: string | undefined;
+
+    if (
+      rawCouponCode !== undefined &&
+      rawCouponCode !== null &&
+      rawCouponCode !== ""
+    ) {
+      if (typeof rawCouponCode !== "string" || rawCouponCode.length > 50) {
+        return NextResponse.json(
+          { error: "Invalid coupon code." },
+          { status: 400 }
+        );
+      }
+
+      const coupon = getCouponByCode(rawCouponCode);
+      if (!coupon) {
+        return NextResponse.json(
+          { error: "Invalid coupon code." },
+          { status: 400 }
+        );
+      }
+      appliedCouponCode = coupon.code;
+    }
+
     // Reclaim a small batch of expired reservations before reserving stock.
     try {
       await cleanupExpiredReservations(5);
@@ -187,6 +213,7 @@ export async function POST(req: Request) {
     const reservation = await reserveInventory({
       items,
       shippingDetails,
+      couponCode: appliedCouponCode,
     });
 
     reservationId = reservation.orderId;

@@ -16,6 +16,8 @@ interface AdminOrderDetail {
   razorpay_order_id?: string;
   razorpay_payment_id?: string;
   amount: number;
+  couponCode?: string;
+  discountAmount?: number;
   status: string;
   reservationStatus?: string;
   createdAt: string;
@@ -174,6 +176,14 @@ export default async function AdminOrderDetailPage({
             </h2>
             <div className="space-y-3 text-sm">
               <p><span className="text-gray-500">Total Amount:</span> <span className="font-bold text-lg text-gray-900 dark:text-white">₹{order.amount?.toLocaleString() ?? "0"}</span></p>
+              {order.couponCode && (
+                <p>
+                  <span className="text-gray-500">Coupon Applied:</span>{" "}
+                  <span className="font-medium text-green-600 dark:text-green-400">
+                    {order.couponCode} (-₹{order.discountAmount?.toLocaleString() ?? "0"})
+                  </span>
+                </p>
+              )}
               <p><span className="text-gray-500">Razorpay Order ID:</span> <span className="font-mono text-xs">{order.razorpay_order_id || "N/A"}</span></p>
               <p><span className="text-gray-500">Razorpay Payment ID:</span> <span className="font-mono text-xs">{order.razorpay_payment_id || "N/A"}</span></p>
               <p><span className="text-gray-500">Date:</span> <span>{new Date(order.createdAt).toLocaleString()}</span></p>
